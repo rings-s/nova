@@ -21,7 +21,7 @@ from app.modules.billing.domain import (
     plan_for,
 )
 from app.modules.booking.domain import BookingSource
-from app.modules.payment.domain import CapturedPayment
+from app.modules.payment.domain import CapturedPayment, SettledRefund
 from app.worker.arq_worker import _group_takings
 
 PAYOUT_DATE = date(2026, 8, 15)
@@ -172,7 +172,7 @@ class TestWhatCommissionIsNetted:
         assert not self._line(first=False).is_billable
 
     def test_a_refunded_booking_is_not_deducted(self):
-        """The salon already gave the money back; deducting NOVA's commission
+        """The salon already gave the money back; deducting Nuvyra's commission
         on top would take money it does not owe."""
         line = self._line()
         assert line.is_billable
@@ -190,3 +190,54 @@ class TestWhatCommissionIsNetted:
         assert reversal.commission_class is CommissionClass.EXEMPT
         assert reversal.is_reversal
         assert not reversal.is_billable
+
+
+class TestClawbackAndCarryForward:
+    """A refund after payout comes off a later payout; the net never goes below zero."""
+
+    def _payout(self, **kwargs):
+        defaults = {
+            "id": uuid4(),
+            "tenant_id": uuid4(),
+            "business_id": uuid4(),
+            "payout_date": PAYOUT_DATE,
+            "collected": sar("0.00"),
+            "plan": plan_for(PlanTier.SOLO),
+            "commission_due": sar("0.00"),
+            "booking_ids": [],
+        }
+        return build_payout(**(defaults | kwargs))
+
+    def test_a_refund_is_deducted_from_the_day_it_was_made(self):
+        payout = self._payout(collected=sar("1000.00"), refunded=sar("200.00"))
+        assert payout.net_amount == Decimal("775.00")
+        assert payout.carried_out == Decimal("0.00")
+
+    def test_a_shortfall_pays_nothing_and_is_carried(self):
+        payout = self._payout(collected=sar("100.00"), refunded=sar("300.00"))
+        assert payout.net_amount == Decimal("0.00")
+        assert payout.carried_out == Decimal("202.50")
+
+    def test_the_carried_shortfall_comes_off_the_next_payout(self):
+        payout = self._payout(collected=sar("1000.00"), carried_in=sar("202.50"))
+        assert payout.net_amount == Decimal("772.50")
+
+    def test_commission_credited_back_is_paid_to_the_salon(self):
+        payout = self._payout(collected=sar("0.00"), commission_credited=sar("52.50"))
+        assert payout.net_amount == Decimal("52.50")
+
+
+class TestGroupingRefunds:
+    def test_a_day_with_only_refunds_still_settles(self):
+        business, booking = uuid4(), uuid4()
+        refund = SettledRefund(uuid4(), uuid4(), booking, Decimal("80.00"), "SAR")
+
+        takings = _group_takings([], {booking: business}, [refund])
+
+        assert takings[business].collected == Decimal("0.00")
+        assert takings[business].refunded == Decimal("80.00")
+        assert takings[business].refund_ids == [refund.refund_id]
+
+    def test_a_refund_whose_booking_is_unknown_is_dropped(self):
+        refund = SettledRefund(uuid4(), uuid4(), uuid4(), Decimal("80.00"), "SAR")
+        assert _group_takings([], {}, [refund]) == {}

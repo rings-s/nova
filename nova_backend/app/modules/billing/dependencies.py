@@ -47,6 +47,7 @@ def build_billing_service(
         public_app_url=settings.public_app_url,
         checkout_ttl_minutes=settings.moyasar_checkout_ttl_minutes,
         publishable_key=settings.moyasar_publishable_key,
+        apple_pay_label=settings.moyasar_apple_pay_label,
     )
 
 

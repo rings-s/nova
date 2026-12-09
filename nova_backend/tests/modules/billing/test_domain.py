@@ -17,10 +17,14 @@ from app.modules.billing.domain import (
     TRIAL_AI_MESSAGES,
     VAT_RATE,
     BillingPeriod,
+    CommissionClass,
+    CommissionLine,
     DowngradeBelowUsageError,
     Invoice,
     InvoiceAlreadyIssuedError,
     InvoiceStatus,
+    LineAlreadyInvoicedError,
+    LineAlreadyNettedError,
     PlanTier,
     Subscription,
     SubscriptionStatus,
@@ -69,23 +73,23 @@ def make_invoice() -> Invoice:
 class TestThePriceList:
     """docs/11 section 2, read straight off the table."""
 
-    def test_solo_is_400_a_month_and_two_months_free_a_year(self):
+    def test_solo_is_700_a_month_and_two_months_free_a_year(self):
         plan = plan_for(PlanTier.SOLO)
-        assert plan.monthly_price == Decimal("400.00")
-        assert plan.annual_price == Decimal("4000.00")
+        assert plan.monthly_price == Decimal("700.00")
+        assert plan.annual_price == Decimal("7000.00")
 
-    def test_studio_is_600_a_month_and_30_percent(self):
+    def test_studio_is_900_a_month_and_30_percent(self):
         plan = plan_for(PlanTier.STUDIO)
-        assert plan.monthly_price == Decimal("600.00")
+        assert plan.monthly_price == Decimal("900.00")
         assert plan.new_client_commission_pct == Decimal("30.00")
 
     def test_studio_annual_is_two_months_free(self):
         plan = plan_for(PlanTier.STUDIO)
         assert plan.annual_price == plan.monthly_price * 10
 
-    def test_chain_is_1200_per_location_and_25_percent(self):
+    def test_chain_is_1500_per_location_and_25_percent(self):
         plan = plan_for(PlanTier.CHAIN)
-        assert plan.monthly_price == Decimal("1200.00")
+        assert plan.monthly_price == Decimal("1500.00")
         assert plan.new_client_commission_pct == Decimal("25.00")
         assert plan.priced_per_location is True
 
@@ -100,21 +104,21 @@ class TestThePriceList:
 
     def test_a_chain_pays_per_branch(self):
         plan = plan_for(PlanTier.CHAIN)
-        assert plan.subscription_amount(locations=3).amount == Decimal("3600.00")
+        assert plan.subscription_amount(locations=3).amount == Decimal("4500.00")
 
     def test_a_chain_year_is_two_months_free_per_branch(self):
         plan = plan_for(PlanTier.CHAIN)
         assert plan.annual_price == plan.monthly_price * 10
-        assert plan.annual_amount(locations=1).amount == Decimal("12000.00")
-        assert plan.annual_amount(locations=3).amount == Decimal("36000.00")
+        assert plan.annual_amount(locations=1).amount == Decimal("15000.00")
+        assert plan.annual_amount(locations=3).amount == Decimal("45000.00")
 
     def test_a_studio_year_is_flat_whatever_its_footprint(self):
         plan = plan_for(PlanTier.STUDIO)
-        assert plan.annual_amount(locations=3).amount == Decimal("6000.00")
+        assert plan.annual_amount(locations=3).amount == Decimal("9000.00")
 
     def test_a_studio_pays_the_same_whatever_its_footprint(self):
         plan = plan_for(PlanTier.STUDIO)
-        assert plan.subscription_amount(locations=1).amount == Decimal("600.00")
+        assert plan.subscription_amount(locations=1).amount == Decimal("900.00")
 
 
 class TestCommissionBase:
@@ -204,7 +208,7 @@ class TestSubscriptionLifecycle:
 
         There is deliberately nothing on this aggregate that could close a
         queue, cancel a booking, or lock a calendar. The only lever
-        non-payment has is the marketing NOVA itself provides.
+        non-payment has is the marketing Nuvyra itself provides.
         """
         subscription = make_subscription()
         subscription.mark_past_due()
@@ -375,9 +379,9 @@ class TestYearlyCheckout:
 
         checkout = checkout_for(subscription, today=date(2026, 10, 7), checkout_id=uuid4())
 
-        assert checkout.net.amount == Decimal("36000.00")
-        assert checkout.vat.amount == Decimal("5400.00")
-        assert checkout.total.amount == Decimal("41400.00")
+        assert checkout.net.amount == Decimal("45000.00")
+        assert checkout.vat.amount == Decimal("6750.00")
+        assert checkout.total.amount == Decimal("51750.00")
         assert (checkout.covers_from, checkout.covers_until) == (
             date(2026, 10, 1),
             date(2027, 10, 1),
@@ -388,7 +392,7 @@ class TestYearlyCheckout:
 
         checkout = checkout_for(subscription, today=date(2026, 10, 7), checkout_id=uuid4())
 
-        assert checkout.net.amount == Decimal("2400.00")
+        assert checkout.net.amount == Decimal("3000.00")
         assert checkout.covers_until == date(2026, 11, 1)
 
     def test_a_chain_can_switch_to_yearly_billing(self):
@@ -446,3 +450,81 @@ class TestTrial:
         trial = self._trial(ends=date(2026, 10, 14))
         trial.change_plan(PlanTier.SOLO)
         assert trial.trialing and trial.trial_ends_at == date(2026, 10, 14)
+
+
+class TestSettledChargesOnTheInvoice:
+    """ADR-0009 amendment: what payouts took is listed with VAT, then deducted."""
+
+    def _invoice(self) -> Invoice:
+        return Invoice(
+            id=uuid4(),
+            tenant_id=uuid4(),
+            business_id=uuid4(),
+            period=BillingPeriod(period_start=date(2026, 8, 1), period_end=date(2026, 9, 1)),
+        )
+
+    def test_settled_charges_are_taxed_but_not_charged_twice(self):
+        invoice = self._invoice()
+        invoice.set_charges(
+            subscription=Money(amount=Decimal("700.00")),
+            commission=Decimal("0.00"),
+            processing=Money(amount=Decimal("0.00")),
+            settled_commission=Decimal("52.50"),
+            settled_processing=Money(amount=Decimal("4.31")),
+        )
+        assert invoice.vat_amount == Decimal("113.52")
+        assert invoice.total_amount == Decimal("813.52")
+        assert invoice.reconciles()
+
+    def test_a_negative_month_owes_nothing_and_carries_the_credit(self):
+        invoice = self._invoice()
+        invoice.set_charges(
+            subscription=Money(amount=Decimal("0.00")),
+            commission=Decimal("-52.50"),
+            processing=Money(amount=Decimal("0.00")),
+        )
+        assert invoice.total_amount == Decimal("0.00")
+        assert invoice.credit_carried_amount == Decimal("60.38")
+        assert invoice.credit_applied_amount == Decimal("0.00")
+        assert invoice.reconciles()
+
+    def test_credit_brought_forward_is_used_before_anything_is_due(self):
+        invoice = self._invoice()
+        invoice.set_charges(
+            subscription=Money(amount=Decimal("700.00")),
+            commission=Decimal("0.00"),
+            processing=Money(amount=Decimal("0.00")),
+            credit_available=Money(amount=Decimal("100.00")),
+        )
+        assert invoice.total_amount == Decimal("705.00")
+        assert invoice.credit_applied_amount == Decimal("100.00")
+        assert invoice.credit_carried_amount == Decimal("0.00")
+        assert invoice.reconciles()
+
+
+class TestEachLineIsCollectedOnce:
+    def _line(self) -> CommissionLine:
+        return CommissionLine(
+            id=uuid4(),
+            tenant_id=uuid4(),
+            business_id=uuid4(),
+            booking_id=uuid4(),
+            customer_id=uuid4(),
+            source="marketplace",
+            commission_class=CommissionClass.NEW_MARKETPLACE,
+            base_amount=Money(amount=Decimal("150.00")),
+            rate_pct=Decimal("35.00"),
+            amount=Money(amount=Decimal("52.50")),
+        )
+
+    def test_a_netted_line_cannot_be_netted_again(self):
+        line = self._line()
+        line.net_into_payout(uuid4())
+        with pytest.raises(LineAlreadyNettedError):
+            line.net_into_payout(uuid4())
+
+    def test_an_invoiced_line_cannot_be_netted(self):
+        line = self._line()
+        line.attach_to_invoice(uuid4())
+        with pytest.raises(LineAlreadyInvoicedError):
+            line.net_into_payout(uuid4())

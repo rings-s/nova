@@ -5,7 +5,7 @@ Layer rule: schemas, service, dependencies. No business rules here.
 Every route but the published price list is gated by role, read from this
 tenant's `memberships` rather than from the token (`RequirePermission`).
 Subscribing, changing plan and cancelling commit the business to what it pays
-NOVA, so they are the owner's (`manage_subscription`). Invoices, commission
+Nuvyra, so they are the owner's (`manage_subscription`). Invoices, commission
 lines, payouts and the subscription's terms are the owner's and the manager's
 (`view_financials`). A customer has no business anywhere near any of it.
 
@@ -121,6 +121,11 @@ def _invoice_out(tenant_id: UUID, invoice: Invoice) -> InvoiceOut:
         processing_amount=invoice.processing_amount,
         vat_amount=invoice.vat_amount,
         total_amount=invoice.total_amount,
+        settled_commission_amount=invoice.settled_commission_amount,
+        settled_processing_amount=invoice.settled_processing_amount,
+        already_settled_amount=invoice.already_settled_amount,
+        credit_brought_amount=invoice.credit_brought_amount,
+        credit_carried_amount=invoice.credit_carried_amount,
         currency=invoice.currency,
         issued_at=invoice.issued_at,
         due_at=invoice.due_at,
@@ -144,6 +149,7 @@ def _line_out(line: CommissionLine) -> CommissionLineOut:
         reversed=line.reversed,
         status=line.status,
         is_reversal=line.is_reversal,
+        netted_payout_id=line.netted_payout_id,
         accrued_at=line.accrued_at,
     )
 
@@ -223,7 +229,7 @@ async def get_standing(
     business_id: UUID,
     service: Annotated[BillingService, Depends(get_billing_service)],
 ) -> StandingOut:
-    """Whether the business may use NOVA today. Any staff member.
+    """Whether the business may use Nuvyra today. Any staff member.
 
     No prices or amounts: just whether a plan was chosen, whether it is on its
     free week (and how many trial AI messages are left), and `locked`, which
@@ -351,7 +357,7 @@ async def list_invoices(
     params: Annotated[PageParams, Depends()],
     service: Annotated[BillingService, Depends(get_billing_service)],
 ) -> Page[InvoiceOut]:
-    """A business's monthly invoices from NOVA, newest first. Owners and managers."""
+    """A business's monthly invoices from Nuvyra, newest first. Owners and managers."""
     invoices = await service.list_invoices(business_id, limit=params.limit, offset=params.offset)
     return Page(items=[_invoice_out(tenant_id, inv) for inv in invoices])
 

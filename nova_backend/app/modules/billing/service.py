@@ -36,6 +36,7 @@ from app.modules.billing.domain import (
     CheckoutStatus,
     CommissionClass,
     CommissionLine,
+    CommissionLineStatus,
     Invoice,
     Payout,
     Plan,
@@ -62,12 +63,14 @@ from app.modules.billing.events import (
     PlanChanged,
     SubscriptionActivated,
     SubscriptionCancelled,
+    SubscriptionCheckoutPaid,
     SubscriptionLocked,
     SubscriptionTrialStarted,
 )
 from app.modules.billing.exceptions import (
     CheckoutNotFoundError,
     InvoiceNotFoundError,
+    PayoutNotFoundError,
     SubscriptionAlreadyExistsError,
     SubscriptionNotAwaitingPaymentError,
     SubscriptionNotFoundError,
@@ -112,7 +115,7 @@ _CLOSED_CHECKOUT_STATUSES = frozenset({"expired", "canceled", "voided", "failed"
 @dataclass(frozen=True)
 class CheckoutStart:
     """A checkout, and how the owner pays it: Moyasar's Payment Form embedded in
-    NOVA's own page (`form`, with a publishable key configured), else
+    Nuvyra's own page (`form`, with a publishable key configured), else
     Moyasar's hosted page (`redirect_url`)."""
 
     checkout: SubscriptionCheckout
@@ -135,6 +138,7 @@ class BillingService:
         public_app_url: str = "",
         checkout_ttl_minutes: int = 30,
         publishable_key: str | None = None,
+        apple_pay_label: str | None = None,
     ) -> None:
         self.subscriptions = subscriptions
         self.lines = lines
@@ -149,6 +153,7 @@ class BillingService:
         self.public_app_url = public_app_url
         self.checkout_ttl_minutes = checkout_ttl_minutes
         self.publishable_key = publishable_key
+        self.apple_pay_label = apple_pay_label
 
     @property
     def session(self):
@@ -210,7 +215,7 @@ class BillingService:
         return plan
 
     async def require_unlocked(self, business_id: UUID) -> Subscription:
-        """The subscription, provided the business may use NOVA today: on a
+        """The subscription, provided the business may use Nuvyra today: on a
         paid plan, or within its trial week. Else 402 `subscription_required`."""
         subscription = await self.subscription_or_default(business_id)
         if subscription.locked_on(datetime.now(UTC).date()):
@@ -383,7 +388,7 @@ class BillingService:
         checkout = await self.checkouts.add_checkout(checkout)
 
         landing = with_query(return_url, checkout=str(checkout.id))
-        description = f"NOVA {checkout.tier} plan" + (" (annual)" if checkout.annual else "")
+        description = f"Nuvyra {checkout.tier} plan" + (" (annual)" if checkout.annual else "")
         invoice = await self.gateway.create_invoice(
             amount_minor=amount_minor,
             currency=checkout.total.currency,
@@ -411,6 +416,7 @@ class BillingService:
                     currency=checkout.total.currency,
                     description=description,
                     callback_url=landing,
+                    apple_pay_label=self.apple_pay_label,
                 )
         return CheckoutStart(checkout=checkout, redirect_url=invoice.get("url"), form=form)
 
@@ -487,6 +493,20 @@ class BillingService:
             checkout.mark_paid(now=now, gateway_payment_id=str(remote.get("id") or "") or None)
             saved = await self.checkouts.save(checkout)
             await self._activate_paid_plan(saved)
+            await publish_event(
+                self.session,
+                SubscriptionCheckoutPaid(
+                    tenant_id=self.tenant_id,
+                    checkout_id=saved.id,
+                    business_id=saved.business_id,
+                    net_amount=str(saved.net.amount),
+                    vat_amount=str(saved.vat.amount),
+                    currency=saved.net.currency,
+                    covers_from=saved.covers_from,
+                    covers_until=saved.covers_until,
+                    paid_at=saved.paid_at or now,
+                ),
+            )
             return saved
         if actual in _FAILED_STATUSES and checkout.gateway_invoice_id:
             # A declined card is not a failed checkout: the owner may still be
@@ -529,9 +549,13 @@ class BillingService:
         source: str,
         price: Money,
         completed: bool = True,
+        discount: Money | None = None,
         now: datetime | None = None,
     ) -> CommissionLine | None:
         """Records what this booking is worth in commission.
+
+        `discount` is what the salon took off at the counter: commission is on
+        the price net of it (docs/11 section 3 rule 7).
 
         Called from the `BookingCompleted` handler. Returns None when a line
         already exists — the outbox delivers at-least-once, and billing a salon
@@ -548,7 +572,7 @@ class BillingService:
 
         Step 2 only runs for a marketplace booking. Claiming for a direct
         booking would burn the customer's one chargeable slot on a booking that
-        was never billable, and NOVA could then never charge for the
+        was never billable, and Nuvyra could then never charge for the
         introduction it later actually makes.
         """
         now = now or datetime.now(UTC)
@@ -581,6 +605,7 @@ class BillingService:
             service_price_gross=price,
             is_first_booking_with_business=is_first,
             completed=completed,
+            discount=discount,
             now=now,
         )
         saved = await self.lines.add_line(line)
@@ -618,7 +643,7 @@ class BillingService:
         await self.lines.mark_reversed(original.id)
 
         # Give the "new customer" claim back. A refunded first booking must not
-        # spend the one chance NOVA has to bill this introduction.
+        # spend the one chance Nuvyra has to bill this introduction.
         if original.commission_class is CommissionClass.NEW_MARKETPLACE:
             await self.first_bookings.release(
                 business_id=original.business_id,
@@ -671,13 +696,13 @@ class BillingService:
         Charging it in both places would bill every prepaid booking twice, so
         exactly one of them has to own it, and section 8 does: it is the more
         specific rule, it is the one the salon sees on the settlement it
-        actually receives, and netting at payout means NOVA never has to invoice
+        actually receives, and netting at payout means Nuvyra never has to invoice
         for money it already holds.
 
         So `settle_daily_payouts` deducts the fee and the monthly close does
         not — the cron never passes `processing_base`, and invoices show 0.00
         processing. The parameter stays for the case section 8 does not cover:
-        a business taking online payment through a gateway NOVA does not settle,
+        a business taking online payment through a gateway Nuvyra does not settle,
         where there is no payout to net against and the fee has to be invoiced.
         Nothing calls it that way today.
         """
@@ -711,6 +736,32 @@ class BillingService:
             period=period,
             currency=currency,
         )
+        # What this month's payouts already took (docs/11 section 8). Listed on
+        # the invoice so VAT is charged on it and the salon holds a tax invoice
+        # for it, then deducted, so it is never collected twice.
+        payouts = await self.payouts.list_for_period(business_id, period)
+        settled_commission = sum(
+            (
+                p.commission_netted.amount
+                - (p.commission_credited.amount if p.commission_credited else Decimal(0))
+                for p in payouts
+            ),
+            Decimal("0.00"),
+        )
+        settled_processing = Money(
+            amount=sum((p.processing_fee.amount for p in payouts), Decimal("0.00")),
+            currency=currency,
+        )
+        netted_lines = await self.lines.list_netted_uninvoiced(
+            business_id, payout_ids=[p.id for p in payouts]
+        )
+
+        previous = await self.invoices.latest_before(business_id, period.period_start)
+        credit = Money(
+            amount=previous.credit_carried_amount if previous else Decimal("0.00"),
+            currency=currency,
+        )
+
         # A month already paid for up front (`start_checkout`) is not charged again.
         prepaid = await self.checkouts.is_period_prepaid(business_id, period.period_start)
         invoice.set_charges(
@@ -721,11 +772,16 @@ class BillingService:
             ),
             commission=commission_net,
             processing=processing,
+            settled_commission=settled_commission,
+            settled_processing=settled_processing,
+            credit_available=credit,
         )
         invoice.issue(now=now, due_at=now + timedelta(days=INVOICE_DUE_DAYS))
 
         saved = await self.invoices.add_invoice(invoice)
-        await self.lines.attach_to_invoice([line.id for line in open_lines], saved.id)
+        await self.lines.attach_to_invoice(
+            [line.id for line in open_lines] + [line.id for line in netted_lines], saved.id
+        )
 
         await publish_event(
             self.session,
@@ -815,7 +871,7 @@ class BillingService:
         notice. At day 21 the marketplace listing is hidden.
 
         What this deliberately does NOT do is touch the calendar, the queue, or
-        any existing booking. docs/11: "Non-payment removes NOVA's marketing,
+        any existing booking. docs/11: "Non-payment removes Nuvyra's marketing,
         never the business's operations."
         """
         now = now or datetime.now(UTC)
@@ -862,14 +918,23 @@ class BillingService:
         payout_date: date,
         collected: Money,
         booking_ids: list[UUID],
+        refunded: Money | None = None,
+        refund_ids: list[UUID] | None = None,
         now: datetime | None = None,
     ) -> Payout | None:
         """One day's settlement (docs/11 section 8).
 
-            payout = collected - 2.5% processing - commission due
+            payout = collected (gross) - 2.5% processing - commission due
+                     + commission credited - refunds made today - shortfall carried in
 
         Commission is netted here rather than invoiced when a prepayment
-        exists, which is the section's rule. Idempotent per
+        exists, which is the section's rule. Each line is collected exactly
+        once: this marks the lines it nets, the monthly close skips them, and a
+        line the close already invoiced is never netted.
+
+        A refund made after the money was paid out is clawed back here, from
+        the payout for the day it was made; a payout too small to cover it
+        pays nothing and carries the rest forward. Idempotent per
         `(business_id, payout_date)`.
         """
         now = now or datetime.now(UTC)
@@ -878,15 +943,31 @@ class BillingService:
             return None
 
         subscription = await self.subscription_or_default(business_id)
+        currency = collected.currency
+        refunded = refunded or Money(amount=Decimal("0.00"), currency=currency)
 
-        # Commission netted at payout is the commission on exactly the bookings
-        # this payout settles — not the month's running total, which the
-        # monthly invoice handles.
-        due = Decimal("0.00")
+        # Commission netted here is the commission on exactly the bookings this
+        # payout settles — not the month's running total, which the monthly
+        # invoice handles — and only what nothing has collected yet.
+        to_net: list[CommissionLine] = []
         for booking_id in booking_ids:
             line = await self.lines.find_accrual_for_booking(booking_id)
-            if line is not None and line.is_billable:
-                due += line.amount.amount
+            if (
+                line is not None
+                and line.is_billable
+                and line.status is CommissionLineStatus.DRAFT
+                and not line.is_netted
+            ):
+                to_net.append(line)
+        due = sum((line.amount.amount for line in to_net), Decimal("0.00"))
+
+        # Commission an earlier payout netted and a refund then reversed: the
+        # salon paid it from its takings, so it is paid back the same way.
+        to_credit = await self.lines.list_reversals_of_netted(business_id)
+        credited = sum((line.amount.amount for line in to_credit), Decimal("0.00"))
+
+        previous = await self.payouts.latest_before(business_id, payout_date)
+        carried_in = previous.carried_out if previous is not None else Decimal("0.00")
 
         payout = build_payout(
             id=uuid4(),
@@ -895,10 +976,17 @@ class BillingService:
             payout_date=payout_date,
             collected=collected,
             plan=subscription.plan,
-            commission_due=Money(amount=to_fils(due), currency=collected.currency),
+            commission_due=Money(amount=to_fils(due), currency=currency),
             booking_ids=booking_ids,
+            refunded=refunded,
+            commission_credited=Money(amount=to_fils(credited), currency=currency),
+            carried_in=Money(amount=to_fils(carried_in), currency=currency),
+            refund_ids=refund_ids,
         )
+        for line in to_net + to_credit:
+            line.net_into_payout(payout.id)
         record = await self.payouts.add_payout(payout)
+        await self.lines.mark_netted([line.id for line in to_net + to_credit], record.id)
 
         await publish_event(
             self.session,
@@ -911,6 +999,12 @@ class BillingService:
                 currency=record.currency,
             ),
         )
+        return payout
+
+    async def get_payout(self, payout_id: UUID) -> Payout:
+        payout = await self.payouts.get_payout(payout_id)
+        if payout is None:
+            raise PayoutNotFoundError(payout_id)
         return payout
 
     async def list_payouts(self, business_id: UUID, *, limit: int = 30, offset: int = 0):
@@ -933,7 +1027,7 @@ class BillingService:
 
         reasons = {
             CommissionClass.NEW_MARKETPLACE: (
-                "NOVA introduced this customer through the marketplace and this was "
+                "Nuvyra introduced this customer through the marketplace and this was "
                 "their first booking with you."
             ),
             CommissionClass.REPEAT: (

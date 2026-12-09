@@ -63,7 +63,7 @@ class SubscriptionOut(ApiSchema):
     annual: bool = False
 
     #: What the next invoice will charge for the subscription line, given the
-    #: current footprint. A Chain with three branches pays 3 x 1,200.
+    #: current footprint. A Chain with three branches pays 3 x 1,500.
     monthly_amount: Decimal
     currency: str = "SAR"
     #: docs/11 section 7 step 6, or a locked business: the marketplace listing
@@ -78,7 +78,7 @@ class SubscriptionOut(ApiSchema):
 
 
 class StandingOut(ApiSchema):
-    """Whether a business may use NOVA today, for every staff role: the
+    """Whether a business may use Nuvyra today, for every staff role: the
     dashboard reads it to decide whether to send everyone to Billing."""
 
     business_id: UUID
@@ -151,6 +151,9 @@ class CommissionLineOut(ApiSchema):
     reversed: bool = False
     status: CommissionLineStatus = CommissionLineStatus.DRAFT
     is_reversal: bool = False
+    #: Set when this commission was deducted from a payout: the invoice lists
+    #: it as already settled rather than charging it.
+    netted_payout_id: UUID | None = None
     accrued_at: datetime
 
 
@@ -163,8 +166,16 @@ class InvoiceOut(ApiSchema):
     subscription_amount: Decimal
     commission_amount: Decimal
     processing_amount: Decimal
+    #: VAT on all of Nuvyra's charges this month, settled ones included.
     vat_amount: Decimal
+    #: What is due: charges + VAT - already settled - credit brought forward.
     total_amount: Decimal
+    #: Commission and processing fees already deducted from this month's payouts.
+    settled_commission_amount: Decimal = Decimal("0.00")
+    settled_processing_amount: Decimal = Decimal("0.00")
+    already_settled_amount: Decimal = Decimal("0.00")
+    credit_brought_amount: Decimal = Decimal("0.00")
+    credit_carried_amount: Decimal = Decimal("0.00")
     currency: str = "SAR"
     issued_at: datetime | None
     due_at: datetime | None
@@ -181,9 +192,17 @@ class PayoutOut(ApiSchema):
     collected_amount: Decimal
     processing_fee: Decimal
     commission_netted: Decimal
+    #: Commission an earlier payout netted that a refund then reversed.
+    commission_credited: Decimal = Decimal("0.00")
+    #: Refunds made on `payout_date`, deducted from it.
+    refunds_clawed_back: Decimal = Decimal("0.00")
+    #: The previous payout's shortfall, deducted here; and this one's, for the next.
+    carried_in: Decimal = Decimal("0.00")
+    carried_out: Decimal = Decimal("0.00")
     net_amount: Decimal
     currency: str = "SAR"
     booking_ids: list[UUID] = []
+    refund_ids: list[UUID] = []
     paid_at: datetime | None = None
 
 

@@ -1,4 +1,4 @@
-"""Bounded context: BILLING — what a business pays NOVA, and why.
+"""Bounded context: BILLING — what a business pays Nuvyra, and why.
 
 Aggregates      Subscription, Invoice, CommissionLine
 Tables          subscriptions, commission_lines, invoices, payouts,

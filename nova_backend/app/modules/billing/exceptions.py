@@ -51,3 +51,10 @@ class SubscriptionNotAwaitingPaymentError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("This subscription has nothing to pay right now.")
+
+
+class PayoutNotFoundError(NotFoundError):
+    code = "payout_not_found"
+
+    def __init__(self, payout_id: object) -> None:
+        super().__init__(f"Payout '{payout_id}' was not found.")

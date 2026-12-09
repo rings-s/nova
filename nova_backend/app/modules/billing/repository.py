@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.values import Money
 from app.db.repository import TenantScopedRepository
@@ -278,7 +279,7 @@ class FirstBookingRepository(TenantScopedRepository[CustomerBusinessFirstBooking
         """Gives the claim back when the booking that won it is refunded.
 
         Without this a refunded first booking would burn the customer's one
-        chargeable slot: they would be `REPEAT` forever and NOVA could never
+        chargeable slot: they would be `REPEAT` forever and Nuvyra could never
         bill the introduction it actually made. Scoped to `booking_id` so it
         only ever releases a claim this booking won.
         """
@@ -316,6 +317,7 @@ def _line_to_domain(record: CommissionLineRecord) -> CommissionLine:
         reverses_line_id=record.reverses_line_id,
         invoice_id=record.invoice_id,
         accrued_at=record.accrued_at,
+        netted_payout_id=record.netted_payout_id,
     )
 
 
@@ -380,10 +382,61 @@ class CommissionLineRepository(TenantScopedRepository[CommissionLineRecord]):
                 CommissionLineRecord.business_id == business_id,
                 CommissionLineRecord.status == CommissionLineStatus.DRAFT,
                 CommissionLineRecord.accrued_at < until,
+                # A netted line was collected from a payout; the invoice lists
+                # it as settled (`list_netted_uninvoiced`), never charges it.
+                CommissionLineRecord.netted_payout_id.is_(None),
             )
         )
         rows = (await self.session.execute(stmt)).scalars().all()
         return [_line_to_domain(r) for r in rows]
+
+    async def list_netted_uninvoiced(
+        self, business_id: UUID, *, payout_ids: list[UUID]
+    ) -> list[CommissionLine]:
+        """Lines netted by these payouts that no invoice lists yet."""
+        if not payout_ids:
+            return []
+        stmt = self._scope(
+            select(CommissionLineRecord).where(
+                CommissionLineRecord.business_id == business_id,
+                CommissionLineRecord.netted_payout_id.in_(payout_ids),
+                CommissionLineRecord.invoice_id.is_(None),
+            )
+        )
+        rows = (await self.session.execute(stmt)).scalars().all()
+        return [_line_to_domain(r) for r in rows]
+
+    async def list_reversals_of_netted(self, business_id: UUID) -> list[CommissionLine]:
+        """Draft reversals whose original a payout already netted.
+
+        That commission was taken from the salon's money, so the reversal is
+        paid back on the next payout rather than credited on an invoice.
+        """
+        original = aliased(CommissionLineRecord)
+        stmt = self._scope(
+            select(CommissionLineRecord)
+            .join(original, original.id == CommissionLineRecord.reverses_line_id)
+            .where(
+                CommissionLineRecord.business_id == business_id,
+                CommissionLineRecord.is_reversal.is_(True),
+                CommissionLineRecord.status == CommissionLineStatus.DRAFT,
+                CommissionLineRecord.netted_payout_id.is_(None),
+                original.netted_payout_id.is_not(None),
+                original.tenant_id == self.tenant_id,
+            )
+        )
+        rows = (await self.session.execute(stmt)).scalars().all()
+        return [_line_to_domain(r) for r in rows]
+
+    async def mark_netted(self, line_ids: list[UUID], payout_id: UUID) -> None:
+        if not line_ids:
+            return
+        stmt = self._scope(
+            select(CommissionLineRecord).where(CommissionLineRecord.id.in_(line_ids))
+        )
+        for record in (await self.session.execute(stmt)).scalars().all():
+            record.netted_payout_id = payout_id
+        await self.session.flush()
 
     async def list_for_invoice(self, invoice_id: UUID) -> list[CommissionLine]:
         stmt = self._scope(
@@ -438,6 +491,11 @@ def _invoice_to_domain(record: InvoiceRecord) -> Invoice:
         processing_amount=record.processing_amount,
         vat_amount=record.vat_amount,
         total_amount=record.total_amount,
+        settled_commission_amount=record.settled_commission_amount,
+        settled_processing_amount=record.settled_processing_amount,
+        already_settled_amount=record.already_settled_amount,
+        credit_brought_amount=record.credit_brought_amount,
+        credit_carried_amount=record.credit_carried_amount,
         issued_at=record.issued_at,
         due_at=record.due_at,
         paid_at=record.paid_at,
@@ -475,6 +533,11 @@ class InvoiceRepository(TenantScopedRepository[InvoiceRecord]):
             processing_amount=invoice.processing_amount,
             vat_amount=invoice.vat_amount,
             total_amount=invoice.total_amount,
+            settled_commission_amount=invoice.settled_commission_amount,
+            settled_processing_amount=invoice.settled_processing_amount,
+            already_settled_amount=invoice.already_settled_amount,
+            credit_brought_amount=invoice.credit_brought_amount,
+            credit_carried_amount=invoice.credit_carried_amount,
             currency=invoice.currency,
             issued_at=invoice.issued_at,
             due_at=invoice.due_at,
@@ -493,6 +556,11 @@ class InvoiceRepository(TenantScopedRepository[InvoiceRecord]):
         record.processing_amount = invoice.processing_amount
         record.vat_amount = invoice.vat_amount
         record.total_amount = invoice.total_amount
+        record.settled_commission_amount = invoice.settled_commission_amount
+        record.settled_processing_amount = invoice.settled_processing_amount
+        record.already_settled_amount = invoice.already_settled_amount
+        record.credit_brought_amount = invoice.credit_brought_amount
+        record.credit_carried_amount = invoice.credit_carried_amount
         record.currency = invoice.currency
         record.issued_at = invoice.issued_at
         record.due_at = invoice.due_at
@@ -500,6 +568,22 @@ class InvoiceRepository(TenantScopedRepository[InvoiceRecord]):
         record.dunning_attempts = invoice.dunning_attempts
         await self.session.flush()
         return _invoice_to_domain(record)
+
+    async def latest_before(self, business_id: UUID, period_start: date) -> Invoice | None:
+        """The invoice for the most recent period before this one."""
+        stmt = (
+            self._scope(
+                select(InvoiceRecord).where(
+                    InvoiceRecord.business_id == business_id,
+                    InvoiceRecord.period_start < period_start,
+                    InvoiceRecord.status != InvoiceStatus.VOID,
+                )
+            )
+            .order_by(InvoiceRecord.period_start.desc())
+            .limit(1)
+        )
+        record = (await self.session.execute(stmt)).scalar_one_or_none()
+        return _invoice_to_domain(record) if record else None
 
     async def list_for_business(
         self, business_id: UUID, *, limit: int = 20, offset: int = 0
@@ -610,6 +694,10 @@ def _payout_to_domain(record: PayoutRecord) -> Payout:
         commission_netted=Money(amount=record.commission_netted, currency=record.currency),
         booking_ids=list(record.booking_ids),
         paid_at=record.paid_at,
+        refunds_clawed_back=Money(amount=record.refunds_clawed_back, currency=record.currency),
+        commission_credited=Money(amount=record.commission_credited, currency=record.currency),
+        carried_in=Money(amount=record.carried_in, currency=record.currency),
+        refund_ids=list(record.refund_ids or []),
     )
 
 
@@ -628,6 +716,15 @@ class PayoutRepository(TenantScopedRepository[PayoutRecord]):
             net_amount=payout.net_amount,
             currency=payout.collected_amount.currency,
             booking_ids=list(payout.booking_ids),
+            refunds_clawed_back=payout.refunds_clawed_back.amount
+            if payout.refunds_clawed_back
+            else Decimal("0.00"),
+            commission_credited=payout.commission_credited.amount
+            if payout.commission_credited
+            else Decimal("0.00"),
+            carried_in=payout.carried_in.amount if payout.carried_in else Decimal("0.00"),
+            carried_out=payout.carried_out,
+            refund_ids=list(payout.refund_ids),
         )
         self.add(record)
         await self.session.flush()
@@ -638,6 +735,23 @@ class PayoutRepository(TenantScopedRepository[PayoutRecord]):
             select(PayoutRecord).where(
                 PayoutRecord.business_id == business_id, PayoutRecord.payout_date == day
             )
+        )
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
+    async def get_payout(self, payout_id: UUID) -> Payout | None:
+        record = await super().get(payout_id)
+        return _payout_to_domain(record) if record else None
+
+    async def latest_before(self, business_id: UUID, day: date) -> PayoutRecord | None:
+        """The most recent payout before `day`, whose shortfall this one inherits."""
+        stmt = (
+            self._scope(
+                select(PayoutRecord).where(
+                    PayoutRecord.business_id == business_id, PayoutRecord.payout_date < day
+                )
+            )
+            .order_by(PayoutRecord.payout_date.desc())
+            .limit(1)
         )
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
@@ -667,6 +781,19 @@ class PayoutRepository(TenantScopedRepository[PayoutRecord]):
             .order_by(PayoutRecord.payout_date)
             .limit(limit)
         )
+        rows = (await self.session.execute(stmt)).scalars().all()
+        return [_payout_to_domain(r) for r in rows]
+
+    async def list_for_period(self, business_id: UUID, period: BillingPeriod) -> list[Payout]:
+        """Every payout dated inside a billing month. Unbounded on purpose: the
+        invoice lists what these payouts took, and a cap would drop some."""
+        stmt = self._scope(
+            select(PayoutRecord).where(
+                PayoutRecord.business_id == business_id,
+                PayoutRecord.payout_date >= period.period_start,
+                PayoutRecord.payout_date < period.period_end,
+            )
+        ).order_by(PayoutRecord.payout_date)
         rows = (await self.session.execute(stmt)).scalars().all()
         return [_payout_to_domain(r) for r in rows]
 
