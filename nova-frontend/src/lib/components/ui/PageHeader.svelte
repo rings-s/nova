@@ -17,9 +17,9 @@
 <header class="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 pb-6 sm:pb-8">
 	<div class="min-w-0">
 		{#if eyebrow}
-			<p class="mb-1.5 text-xs font-semibold tracking-wider text-accent uppercase">{eyebrow}</p>
+			<p class="mb-2 font-label text-[11px] tracking-[0.06em] text-fg-muted uppercase">{eyebrow}</p>
 		{/if}
-		<h1 class="text-2xl font-semibold tracking-tight text-fg sm:text-[1.75rem] sm:leading-9">
+		<h1 class="text-2xl font-medium tracking-[-0.02em] text-fg sm:text-[2rem] sm:leading-9">
 			{title}
 		</h1>
 		{#if subtitle}

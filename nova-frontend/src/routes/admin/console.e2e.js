@@ -158,11 +158,11 @@ async function signIn(page, { superuser }) {
 	return calls;
 }
 
-test('an account that is not a NOVA administrator is turned away', async ({ page }) => {
+test('an account that is not a Nuvyra administrator is turned away', async ({ page }) => {
 	const calls = await signIn(page, { superuser: false });
 	await page.goto('/admin');
 
-	await expect(page.getByText('Only NOVA administrators can open this page')).toBeVisible();
+	await expect(page.getByText('Only Nuvyra administrators can open this page')).toBeVisible();
 	expect(calls.some((call) => call.includes('/admin/tables'))).toBe(false);
 });
 

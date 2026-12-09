@@ -106,7 +106,7 @@
 	}
 </script>
 
-<svelte:head><title>{customer?.full_name ?? t('Customer')} — NOVA</title></svelte:head>
+<svelte:head><title>{customer?.full_name ?? t('Customer')} — Nuvyra</title></svelte:head>
 
 {#if loading}
 	<div class="flex justify-center py-12"><Spinner /></div>

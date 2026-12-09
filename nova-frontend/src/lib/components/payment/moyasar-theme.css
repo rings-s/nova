@@ -1,5 +1,5 @@
 /*
- * Moyasar's Payment Form in NOVA's design system.
+ * Moyasar's Payment Form in Nuvyra's design system.
  *
  * moyasar.css scopes every rule to `div#mysr` with `!important`, so each
  * override here adds one class (`.nova-pay`, on MoyasarForm's wrapper) to win

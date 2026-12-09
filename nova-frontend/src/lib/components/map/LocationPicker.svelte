@@ -71,7 +71,7 @@
 			'border-red-200 bg-red-50/70 text-red-900 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-100'
 	};
 	// The brand colour (`--color-brand-600`): Leaflet paths take a colour, not a class.
-	const CIRCLE_COLOR = '#e11d48';
+	const CIRCLE_COLOR = '#ff3d00';
 
 	// What the owner sees in the field. Separate from the committed pair so that
 	// half-typed text ("24.") is not overwritten while they are still typing it.

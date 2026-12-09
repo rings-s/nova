@@ -20,6 +20,7 @@
 	import { listMyTenants } from '$lib/api/identity.js';
 	import { listBusinesses } from '$lib/api/catalog.js';
 	import { getStanding } from '$lib/api/billing.js';
+	import { totpStatus } from '$lib/api/auth.js';
 	import { landingPath } from '$lib/utils/landing.js';
 	import { businessStore } from '$lib/stores/business.svelte.js';
 	import { toastStore } from '$lib/stores/toast.svelte.js';
@@ -106,6 +107,30 @@
 			// the API refuses every staff route to them regardless.
 			goto(resolve(landingPath(authStore)), { replaceState: true });
 		}
+	});
+
+	// --- Two-factor sign-in (ADR-0024) --------------------------------------
+	//
+	// Owners and managers must turn it on before any business route answers them
+	// (403 `mfa_enrollment_required`). Asked once per account; this only sends
+	// them to set it up instead of showing a dashboard full of refusals.
+	/** @type {string|null} */
+	let mfaCheckedFor = null;
+	$effect(() => {
+		const userId = String(authStore.principal?.sub ?? '');
+		if (!authStore.isStaff || !userId || mfaCheckedFor === userId) return;
+		mfaCheckedFor = userId;
+		totpStatus()
+			.then((status) => {
+				if (status.required && !status.enabled) {
+					const next = encodeURIComponent(page.url.pathname + page.url.search);
+					// eslint-disable-next-line svelte/no-navigation-without-resolve
+					goto(`${resolve('/account/security')}?next=${next}`, { replaceState: true });
+				}
+			})
+			.catch(() => {
+				mfaCheckedFor = null;
+			});
 	});
 
 	// Close the drawer on every navigation.
@@ -206,7 +231,7 @@
 				sidebarCollapsed && 'lg:justify-center lg:px-0'
 			].join(' ')}
 		>
-			<a href={resolve('/')} class="rounded-control focus-ring" aria-label={t('NOVA home')}>
+			<a href={resolve('/')} class="rounded-control focus-ring" aria-label={t('Nuvyra home')}>
 				{#if sidebarCollapsed}
 					<Logo class="lg:hidden" />
 					<Logo variant="mark" class="hidden lg:inline-flex" />
@@ -261,6 +286,14 @@
 					>
 						{t('Marketplace')}
 						<Icon name="arrow-up-right" class="size-4 rtl:-scale-x-100" />
+					</a>
+					<a
+						href={resolve('/account/security')}
+						onclick={() => (accountMenuOpen = false)}
+						class="flex h-10 items-center justify-between rounded-control px-3 text-sm font-medium text-fg-secondary transition-colors hover:bg-surface-muted hover:text-fg"
+					>
+						{t('Sign-in security')}
+						<Icon name="lock" class="size-4" />
 					</a>
 					<div class="my-2 border-t border-line-subtle"></div>
 					<div class="flex items-center justify-between px-2 py-1">
@@ -338,11 +371,14 @@
 {#if !authStore.isAuthenticated || !authStore.isStaff || resolvingTenant || resolvingBusiness || !accessStore.loaded}
 	<div class="flex min-h-dvh items-center justify-center"><Spinner size="lg" /></div>
 {:else}
-	<div class={['min-h-dvh', sidebarCollapsed ? 'lg:ps-20' : 'lg:ps-64'].join(' ')}>
+	<!-- White tiles on the pale field: the dashboard's canvas is the brief's pale band. -->
+	<div
+		class={['min-h-dvh bg-surface-sunken', sidebarCollapsed ? 'lg:ps-20' : 'lg:ps-64'].join(' ')}
+	>
 		<!-- Desktop sidebar -->
 		<aside
 			class={[
-				'fixed inset-y-0 start-0 z-30 hidden border-e border-line bg-canvas lg:block dark:bg-slate-950',
+				'fixed inset-y-0 start-0 z-30 hidden border-e border-line bg-canvas lg:block',
 				sidebarCollapsed ? 'w-20' : 'w-64'
 			].join(' ')}
 		>

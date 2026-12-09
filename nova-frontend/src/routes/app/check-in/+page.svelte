@@ -144,7 +144,7 @@
 	onDestroy(stopCamera);
 </script>
 
-<svelte:head><title>{t('Check-in')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Check-in')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Operate')}

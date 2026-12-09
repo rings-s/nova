@@ -37,6 +37,8 @@ import { newIdempotencyKey } from '../utils/idempotency.js';
  * @property {string} currency
  * @property {string} description
  * @property {string} callback_url Where Moyasar sends the payer afterwards.
+ * @property {string|null} [apple_pay_label] Set when Apple Pay is offered: the merchant
+ *   name on Apple's payment sheet.
  */
 
 /**
@@ -54,9 +56,14 @@ import { newIdempotencyKey } from '../utils/idempotency.js';
  *
  * `amount`/`currency` are staff-only overrides: a customer must omit both and
  * let the booking's own price and the tenant's deposit policy decide.
+ *
+ * `method` `tabby` or `tamara` charges the full price in instalments and answers
+ * with only `redirect_url`, the provider's page (ADR-0022); `locale` is that
+ * page's language.
  * @param {string} tenantId
  * @param {{ bookingId: string, returnUrl: string, metadata?: Record<string, string>|null,
- *   amount?: string|number|null, currency?: string|null, idempotencyKey?: string }} params
+ *   amount?: string|number|null, currency?: string|null, method?: PaymentMethod,
+ *   locale?: 'ar'|'en', idempotencyKey?: string }} params
  * @returns {Promise<PaymentIntent>}
  */
 export function createPaymentIntent(
@@ -67,14 +74,39 @@ export function createPaymentIntent(
 		metadata = null,
 		amount = null,
 		currency = null,
+		method = 'card',
+		locale = 'ar',
 		idempotencyKey = newIdempotencyKey()
 	}
 ) {
 	return http.post(
 		tenantPath(tenantId, '/payments/intents'),
-		{ booking_id: bookingId, return_url: returnUrl, metadata, amount, currency },
+		{ booking_id: bookingId, return_url: returnUrl, metadata, amount, currency, method, locale },
 		{ idempotencyKey }
 	);
+}
+
+/**
+ * @typedef {'card'|'tabby'|'tamara'} PaymentMethod
+ */
+
+/**
+ * One way to pay a booking, and what it charges now: the deposit by card (and
+ * Apple Pay), the full price in instalments with Tabby or Tamara.
+ * @typedef {Object} PaymentOption
+ * @property {PaymentMethod} method
+ * @property {string} amount
+ * @property {string} currency
+ * @property {boolean} available False when the deployment has no keys for the
+ *   provider, or the amount is outside its limits.
+ */
+
+/**
+ * @param {string} tenantId @param {string} bookingId
+ * @returns {Promise<PaymentOption[]>}
+ */
+export function listPaymentOptions(tenantId, bookingId) {
+	return http.get(tenantPath(tenantId, '/payments/options'), { query: { booking_id: bookingId } });
 }
 
 /**

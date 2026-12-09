@@ -16,14 +16,17 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * Design theme. One brand color (rose — beauty/wellness), registered through
- * Tailwind v4's CSS-first theme so `bg-brand-600`, `text-brand-700`,
- * `ring-brand-500`, etc. exist as real utilities everywhere in the app rather
- * than components hardcoding a Tailwind palette name directly — swapping the
- * brand later is a one-file edit here, not a find-and-replace across
- * components. Inter pairs with Noto Sans Arabic (loaded in app.html) so
- * English and Arabic sit at a matched weight and x-height — the same pairing
- * the backend's own chart figures specify (analytics/charts.py::_layout).
+ * Design theme: "sculptural business momentum" (the usage rules are in
+ * nova-frontend/DESIGN.md). Mostly white and cool pale gray, Inter headlines
+ * set at weight 500 with tight tracking, and ONE orange used as an
+ * instrument — actions, arrow links, proof figures — never as a canvas.
+ * Blue-black (`night`) anchors the conversion band and the footer.
+ *
+ * The brand ramp is registered through Tailwind v4's CSS-first theme so
+ * `bg-brand-600`, `text-brand-700`, etc. exist everywhere; swapping the brand
+ * is still a one-file edit here. Inter pairs with IBM Plex Sans Arabic and
+ * Alexandria (loaded in app.html) so English and Arabic sit at a matched
+ * weight and x-height.
  */
 @theme {
 	--default-font-family:
@@ -38,24 +41,47 @@
 	 */
 	--font-arabic: 'Inter', 'IBM Plex Sans Arabic', ui-sans-serif, system-ui, sans-serif;
 	--font-arabic-display: 'Inter', 'Alexandria', 'IBM Plex Sans Arabic', ui-sans-serif, sans-serif;
-
-	--color-brand-50: #fff1f2;
-	--color-brand-100: #ffe4e6;
-	--color-brand-200: #fecdd3;
-	--color-brand-300: #fda4af;
-	--color-brand-400: #fb7185;
-	--color-brand-500: #f43f5e;
-	--color-brand-600: #e11d48;
-	--color-brand-700: #be123c;
-	--color-brand-800: #9f1239;
-	--color-brand-900: #881337;
-	--color-brand-950: #4c0519;
+	/*
+	 * Two deliberate pauses in the grotesk system, never general-purpose
+	 * faces: an editorial serif for testimony only (`font-quote`), and a
+	 * mechanical monospace for small uppercase chapter markers (`font-label`).
+	 * Arabic falls through to the Arabic faces in both.
+	 */
+	--font-quote: 'DM Serif Display', 'Alexandria', Georgia, serif;
+	--font-label: 'Space Mono', 'IBM Plex Sans Arabic', ui-monospace, monospace;
 
 	/*
-	 * Secondary accent for the marketing surface only (gradients, dark CTA
-	 * bands) — adjacent to rose on the wheel. brand-600 stays the one
-	 * interactive/actionable color everywhere (buttons, links, focus rings);
-	 * plum never appears on a clickable control.
+	 * Action orange. 600 is THE action color (#ff3d00): primary buttons,
+	 * arrow links on dark bands, proof numerals. 400 is its hover, 500 its
+	 * pressed state. 700 is the same orange darkened just enough to pass AA
+	 * as text on white (4.7:1) — `text-accent` uses it for links on light
+	 * surfaces, where #ff3d00 itself only reaches 3.5:1.
+	 */
+	--color-brand-50: #fff5f0;
+	--color-brand-100: #ffe8dc;
+	--color-brand-200: #ffcdb3;
+	--color-brand-300: #ffa47a;
+	--color-brand-400: #ff6b18;
+	--color-brand-500: #ff5900;
+	--color-brand-600: #ff3d00;
+	--color-brand-700: #d93600;
+	--color-brand-800: #ad2b00;
+	--color-brand-900: #852200;
+	--color-brand-950: #461100;
+
+	/*
+	 * Fixed neutrals from the brief, for the places that must not flip with
+	 * the theme (the night band is night in both modes; ink is ink).
+	 */
+	--color-night: #000710;
+	--color-ink: #15191e;
+	--color-reverse: #fcfcfd;
+	--color-silver: #b9bbc6;
+	--color-gray-link: #8b8d98;
+
+	/*
+	 * Kept for avatar tints only (ui/Avatar.svelte): the marketing surface no
+	 * longer uses a secondary hue.
 	 */
 	--color-plum-50: #fdf2f8;
 	--color-plum-100: #fbe6f1;
@@ -69,29 +95,53 @@
 	--color-plum-900: #591a3e;
 	--color-plum-950: #330a21;
 
-	--shadow-glow: 0 8px 24px -4px rgb(225 29 72 / 0.35);
-
-	/* Fluid display type — one scale for every headline in the app. */
-	--text-display-2xl: clamp(2.75rem, 2rem + 3.5vw, 4.75rem);
-	--text-display-2xl--line-height: 1.05;
-	--text-display-xl: clamp(2.25rem, 1.75rem + 2.25vw, 3.5rem);
-	--text-display-xl--line-height: 1.08;
-	--text-display-lg: clamp(1.75rem, 1.5rem + 1.1vw, 2.5rem);
-	--text-display-lg--line-height: 1.15;
-	--text-display-md: clamp(1.375rem, 1.25rem + 0.6vw, 1.75rem);
-	--text-display-md--line-height: 1.25;
-	--text-body-lg: clamp(1.0625rem, 1rem + 0.3vw, 1.1875rem);
-	--text-body-lg--line-height: 1.65;
+	/* A selected slot or day: an orange ring of light, not a drop shadow. */
+	--shadow-glow: 0 0 0 3px rgb(255 61 0 / 0.18);
 
 	/*
-	 * Shape. Three radii, by role rather than by size: a control (button,
-	 * input, nav item), a card, and a large panel (hero, CTA band, modal).
-	 * Nested corners stay concentric because each step is one control's
-	 * padding larger than the last.
+	 * Display type: leading near 1 and tight tracking. Titles (hero, section
+	 * and feature headings) are extra bold (800), the user's choice over the
+	 * brief's weight 500; card headings stay at 500 so they read as a step
+	 * down. Arabic keeps its own display weight (`:lang(ar)` below). Each step
+	 * carries its own weight and tracking, so `text-display-xl` alone is a
+	 * complete recipe (a caller adding `font-*` would undo it). Desktop
+	 * sizes (1440 px):
+	 *   2xl 72  hero            xl 48  section heading, proof figure
+	 *   lg  36  feature heading md 24  card heading, stat label
 	 */
+	--text-display-2xl: clamp(2.75rem, 1.85rem + 3.5vw, 4.5rem);
+	--text-display-2xl--line-height: 1;
+	--text-display-2xl--letter-spacing: -0.035em;
+	--text-display-2xl--font-weight: 800;
+	--text-display-xl: clamp(2.125rem, 1.7rem + 1.6vw, 3rem);
+	--text-display-xl--line-height: 1.04;
+	--text-display-xl--letter-spacing: -0.03em;
+	--text-display-xl--font-weight: 800;
+	--text-display-lg: clamp(1.75rem, 1.5rem + 0.9vw, 2.25rem);
+	--text-display-lg--line-height: 1.08;
+	--text-display-lg--letter-spacing: -0.025em;
+	--text-display-lg--font-weight: 800;
+	--text-display-md: clamp(1.25rem, 1.15rem + 0.45vw, 1.5rem);
+	--text-display-md--line-height: 1.2;
+	--text-display-md--letter-spacing: -0.02em;
+	--text-display-md--font-weight: 500;
+	/* Support lines under a headline: 20 px, close-set, never bold. */
+	--text-body-lg: clamp(1.0625rem, 1rem + 0.35vw, 1.25rem);
+	--text-body-lg--line-height: 1.35;
+	--text-body-lg--letter-spacing: -0.02em;
+	/* Customer testimony, in the serif. */
+	--text-quote: clamp(1.625rem, 1.35rem + 1.1vw, 2.25rem);
+	--text-quote--line-height: 1.12;
+
+	/*
+	 * Shape. Rounded rectangles, never capsules for actions: a control
+	 * (button, input: 10 px), an inset control inside a field shell (8 px), a
+	 * card or media frame (12 px), and a large panel (modal, stage: 16 px).
+	 */
+	--radius-inset: 0.5rem;
 	--radius-control: 0.625rem;
-	--radius-card: 1rem;
-	--radius-panel: 1.5rem;
+	--radius-card: 0.75rem;
+	--radius-panel: 1rem;
 
 	--ease-out-premium: cubic-bezier(0.16, 1, 0.3, 1);
 	--duration-fast: 150ms;
@@ -142,21 +192,23 @@
  * reference the variable at use-site, so flipping `.dark` on <html> restyles
  * everything without a single `dark:` variant.
  *
- *   bg-canvas         page background
- *   bg-surface        cards, header, popovers
- *   bg-surface-sunken inset wells inside a surface (code, empty trays)
+ *   bg-canvas         page background (white)
+ *   bg-surface        cards, header, popovers (white tiles)
+ *   bg-surface-sunken the pale band (#f3f3f7): broad chapters, the dashboard field
  *   bg-surface-muted  hover fills, neutral chips, track backgrounds
+ *   bg-band           the night band: conversion pause and footer
  *   border-line       default hairline; -subtle for row dividers; -strong for inputs
  *   text-fg           headings and body; -secondary for nav and labels;
  *                     -muted for supporting copy; -subtle for meta/placeholder
- *   text-accent       brand-colored text and icons (links, active nav)
- *   bg-accent-soft    tinted brand fill behind an accent icon or active item
+ *   text-accent       orange text and icons (links, active nav), AA on its surface
+ *   bg-accent-soft    tinted orange fill behind an accent icon or active item
  */
 @theme inline {
 	--color-canvas: var(--nv-canvas);
 	--color-surface: var(--nv-surface);
 	--color-surface-sunken: var(--nv-surface-sunken);
 	--color-surface-muted: var(--nv-surface-muted);
+	--color-band: var(--nv-band);
 	--color-line: var(--nv-line);
 	--color-line-subtle: var(--nv-line-subtle);
 	--color-line-strong: var(--nv-line-strong);
@@ -167,51 +219,66 @@
 	--color-accent: var(--nv-accent);
 	--color-accent-soft: var(--nv-accent-soft);
 
-	/* Elevation: resting card, lifted (hover, dropdown), overlay (modal, toast). */
+	/*
+	 * Elevation is nearly flat: lighting lives in the artwork, not on every
+	 * tile. Resting card (the 1 px form lift), lifted (hover, dropdown),
+	 * overlay (modal, toast), and the single hairline under the sticky nav.
+	 */
 	--shadow-card: var(--nv-shadow-card);
 	--shadow-raised: var(--nv-shadow-raised);
 	--shadow-overlay: var(--nv-shadow-overlay);
+	--shadow-nav: var(--nv-shadow-nav);
 }
 
 :root {
-	--nv-canvas: var(--color-slate-50);
+	--nv-canvas: #ffffff;
 	--nv-surface: #ffffff;
-	--nv-surface-sunken: var(--color-slate-50);
-	--nv-surface-muted: var(--color-slate-100);
-	--nv-line: var(--color-slate-200);
-	--nv-line-subtle: var(--color-slate-100);
-	--nv-line-strong: var(--color-slate-300);
-	--nv-fg: var(--color-slate-900);
-	--nv-fg-secondary: var(--color-slate-600);
-	--nv-fg-muted: var(--color-slate-500);
-	--nv-fg-subtle: var(--color-slate-400);
-	--nv-accent: var(--color-brand-600);
+	--nv-surface-sunken: #f3f3f7;
+	--nv-surface-muted: #ebebf1;
+	--nv-band: var(--color-night);
+	/* rgba(66, 87, 138, 0.15) on white, the brief's hairline. */
+	--nv-line: #e3e6ed;
+	--nv-line-subtle: #eef0f4;
+	--nv-line-strong: #cfd3dc;
+	--nv-fg: var(--color-ink);
+	--nv-fg-secondary: #40454d;
+	--nv-fg-muted: #60646c;
+	--nv-fg-subtle: #8b8d98;
+	--nv-accent: var(--color-brand-700);
 	--nv-accent-soft: var(--color-brand-50);
 
-	--nv-shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.03);
-	--nv-shadow-raised: 0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px -6px rgb(15 23 42 / 0.1);
-	--nv-shadow-overlay: 0 2px 6px rgb(15 23 42 / 0.06), 0 24px 48px -12px rgb(15 23 42 / 0.22);
+	--nv-shadow-card: 0 1px 1px rgb(0 0 0 / 0.04);
+	--nv-shadow-raised: 0 1px 2px rgb(21 25 30 / 0.04), 0 10px 28px -10px rgb(21 25 30 / 0.14);
+	--nv-shadow-overlay: 0 2px 6px rgb(21 25 30 / 0.06), 0 28px 56px -16px rgb(21 25 30 / 0.24);
+	--nv-shadow-nav: 0 1px 0 rgb(66 87 138 / 0.15);
 }
 
+/*
+ * Dark: the brief's premium dark variant. Blue-black canvas, charcoal ink as
+ * the raised tile, reverse text, separators at rgba(97, 106, 136, 0.3).
+ */
 :root.dark {
-	--nv-canvas: var(--color-slate-950);
-	--nv-surface: var(--color-slate-900);
-	--nv-surface-sunken: color-mix(in oklch, var(--color-slate-950) 55%, var(--color-slate-900));
-	--nv-surface-muted: var(--color-slate-800);
-	--nv-line: var(--color-slate-800);
-	--nv-line-subtle: color-mix(in oklch, var(--color-slate-800) 70%, var(--color-slate-900));
-	--nv-line-strong: var(--color-slate-700);
-	--nv-fg: var(--color-slate-100);
-	--nv-fg-secondary: var(--color-slate-300);
-	--nv-fg-muted: var(--color-slate-400);
-	--nv-fg-subtle: var(--color-slate-500);
+	--nv-canvas: var(--color-night);
+	--nv-surface: var(--color-ink);
+	--nv-surface-sunken: #070d16;
+	--nv-surface-muted: #20252c;
+	/* One step off the canvas, so the night band still reads as a band. */
+	--nv-band: #0b111a;
+	--nv-line: #1f2633;
+	--nv-line-subtle: #171d27;
+	--nv-line-strong: #2f3644;
+	--nv-fg: var(--color-reverse);
+	--nv-fg-secondary: #d5d7de;
+	--nv-fg-muted: var(--color-silver);
+	--nv-fg-subtle: var(--color-gray-link);
 	--nv-accent: var(--color-brand-400);
-	--nv-accent-soft: color-mix(in oklch, var(--color-brand-900) 35%, transparent);
+	--nv-accent-soft: color-mix(in oklch, var(--color-brand-600) 14%, transparent);
 
 	/* Shadows read as nothing on a dark canvas; a top highlight does the lifting. */
 	--nv-shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.03);
 	--nv-shadow-raised: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 12px 32px -8px rgb(0 0 0 / 0.6);
 	--nv-shadow-overlay: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 24px 64px -12px rgb(0 0 0 / 0.75);
+	--nv-shadow-nav: 0 1px 0 rgb(97 106 136 / 0.3);
 }
 
 /*
@@ -235,98 +302,77 @@
 	outline: 2px solid transparent;
 	outline-offset: 2px;
 	&:focus-visible {
-		outline-color: var(--color-brand-500);
+		outline-color: var(--color-brand-600);
 	}
 }
 
 /*
- * Marketing gradient tokens — abstract compositions only, no photography or
- * video. Not inside @theme: Tailwind v4 has no "gradient" theme namespace to
- * register these into, so (like the chart tokens below) they're plain custom
- * properties consumed via `style="background-image: var(--gradient-hero)"`.
- * Marketing-only; nothing under /app references these.
+ * Marketing light and material — abstract compositions only, no photography
+ * or video. Not inside @theme: Tailwind v4 has no "gradient" namespace, so
+ * (like the chart tokens below) they're plain custom properties consumed via
+ * `style="background-image: var(--gradient-…)"`. The brief keeps colour out
+ * of the canvas: bands are flat, and the only glow is a broad, faint warm
+ * wash under the product stage.
  */
 :root {
-	--gradient-hero: linear-gradient(
-		135deg,
-		var(--color-brand-500) 0%,
-		var(--color-plum-600) 55%,
-		var(--color-plum-800) 100%
-	);
-	--gradient-soft: linear-gradient(
-		120deg,
-		var(--color-brand-50) 0%,
-		var(--color-plum-50) 55%,
-		#ffffff 100%
-	);
-	/* A soft top-left light and a plum bottom-right corner over the rose base: depth, not a flat ramp. */
-	--gradient-cta:
-		radial-gradient(120% 90% at 0% 0%, rgb(255 255 255 / 0.16) 0%, transparent 55%),
-		radial-gradient(90% 120% at 100% 100%, var(--color-plum-700) 0%, transparent 70%),
-		linear-gradient(135deg, var(--color-brand-600) 0%, var(--color-brand-700) 100%);
-	/*
-	 * Headline ink: luminous stops only (rose, orchid, rose), so the drift in
-	 * the home hero loops without ever passing through a dark, muddy stop.
-	 */
+	/* A dark product field (discover hero): night, warmed from one corner. */
+	--gradient-hero:
+		radial-gradient(70% 90% at 100% 100%, rgb(255 89 0 / 0.22) 0%, transparent 60%),
+		radial-gradient(60% 80% at 0% 0%, rgb(120 150 200 / 0.12) 0%, transparent 60%),
+		linear-gradient(var(--color-night), var(--color-night));
+	--gradient-soft: linear-gradient(180deg, #f3f3f7 0%, #ffffff 100%);
+	/* The night band is flat: a strong change of tone, not a gradient. */
+	--gradient-cta: linear-gradient(var(--nv-band), var(--nv-band));
+	/* Accent words in a headline: one orange, the faintest drift within it. */
 	--gradient-ink: linear-gradient(
 		100deg,
 		var(--color-brand-600) 0%,
-		var(--color-plum-500) 50%,
+		var(--color-brand-500) 50%,
 		var(--color-brand-600) 100%
 	);
 	/*
 	 * Glows reach transparent at `closest-side`, inside their own box, so
 	 * neither the box nor the hero's overflow clip ever shows a hard edge.
+	 * 1 is the warm wash under the stage; 2 a cool gray-blue counterweight.
 	 */
 	--gradient-glow-1: radial-gradient(
 		closest-side,
-		color-mix(in oklch, var(--color-brand-300) 55%, transparent) 0%,
-		color-mix(in oklch, var(--color-brand-200) 25%, transparent) 45%,
+		rgb(255 89 0 / 0.14) 0%,
+		rgb(255 120 60 / 0.06) 45%,
 		transparent 100%
 	);
 	--gradient-glow-2: radial-gradient(
 		closest-side,
-		color-mix(in oklch, var(--color-plum-300) 50%, transparent) 0%,
-		color-mix(in oklch, var(--color-plum-200) 20%, transparent) 45%,
+		rgb(150 170 210 / 0.22) 0%,
+		rgb(180 195 225 / 0.08) 45%,
 		transparent 100%
 	);
+	/* The stage's pale slab: soft top light falling to a cool shadow. */
+	--gradient-slab: linear-gradient(160deg, #ffffff 0%, #fbfbfd 40%, #eceef3 100%);
 }
 
 :root.dark {
-	--gradient-hero: linear-gradient(
-		135deg,
-		var(--color-brand-600) 0%,
-		var(--color-plum-700) 55%,
-		var(--color-plum-950) 100%
-	);
-	--gradient-soft: linear-gradient(
-		120deg,
-		color-mix(in oklch, var(--color-brand-900) 35%, transparent) 0%,
-		color-mix(in oklch, var(--color-plum-900) 35%, transparent) 55%,
-		transparent 100%
-	);
-	--gradient-cta:
-		radial-gradient(120% 90% at 0% 0%, rgb(255 255 255 / 0.08) 0%, transparent 55%),
-		radial-gradient(90% 120% at 100% 100%, var(--color-plum-900) 0%, transparent 70%),
-		linear-gradient(135deg, var(--color-brand-700) 0%, var(--color-brand-900) 100%);
+	--gradient-soft: linear-gradient(180deg, #070d16 0%, var(--color-night) 100%);
 	--gradient-ink: linear-gradient(
 		100deg,
 		var(--color-brand-400) 0%,
-		var(--color-plum-300) 50%,
+		var(--color-brand-300) 50%,
 		var(--color-brand-400) 100%
 	);
 	--gradient-glow-1: radial-gradient(
 		closest-side,
-		color-mix(in oklch, var(--color-brand-600) 30%, transparent) 0%,
-		color-mix(in oklch, var(--color-brand-800) 12%, transparent) 50%,
+		rgb(255 89 0 / 0.16) 0%,
+		rgb(255 89 0 / 0.05) 50%,
 		transparent 100%
 	);
 	--gradient-glow-2: radial-gradient(
 		closest-side,
-		color-mix(in oklch, var(--color-plum-600) 28%, transparent) 0%,
-		color-mix(in oklch, var(--color-plum-800) 10%, transparent) 50%,
+		rgb(60 170 160 / 0.12) 0%,
+		rgb(60 170 160 / 0.04) 50%,
 		transparent 100%
 	);
+	/* Dark satin: charcoal with a narrow lit edge. */
+	--gradient-slab: linear-gradient(160deg, #222830 0%, #161a20 50%, #0c1118 100%);
 }
 
 @layer base {
@@ -338,14 +384,15 @@
 	}
 	body {
 		@apply bg-canvas text-fg antialiased;
-		font-feature-settings: 'cv11', 'ss01';
+		/* The brief's Inter character set: cv01, cv10 and ss03 on (Latin only; see :lang(ar) below). */
+		font-feature-settings: 'cv01', 'cv10', 'ss03';
 		text-rendering: optimizeLegibility;
 	}
 	[dir='rtl'] {
 		--dir-sign: -1;
 	}
 	::selection {
-		background-color: color-mix(in oklch, var(--color-brand-500) 22%, transparent);
+		background-color: color-mix(in oklch, var(--color-brand-600) 20%, transparent);
 	}
 	:where(h1, h2, h3, h4) {
 		text-wrap: balance;
@@ -437,7 +484,7 @@
 	--chart-grid: #2c2c2a;
 	--chart-axis: #383835;
 
-	--shadow-glow: 0 8px 24px -4px rgb(251 113 133 / 0.4);
+	--shadow-glow: 0 0 0 3px rgb(255 107 24 / 0.28);
 }
 
 /*
@@ -479,9 +526,25 @@
 	--text-display-xl--line-height: 1.3;
 	--text-display-lg--line-height: 1.35;
 	--text-display-md--line-height: 1.4;
+	/*
+	 * The extra-bold titles are for the Latin face only. Arabic headings take
+	 * their weight from the h1–h4 rules below (Alexandria 700, Plex 600);
+	 * anything else set in a display size keeps the medium weight.
+	 */
+	--text-display-2xl--font-weight: 500;
+	--text-display-xl--font-weight: 500;
+	--text-display-lg--font-weight: 500;
 }
 :lang(ar) * {
 	letter-spacing: 0 !important;
+}
+/*
+ * The forms plugin draws a select's chevron at `right 0.5rem` regardless of
+ * direction; right-to-left it belongs at the end edge, which is the left. The
+ * padding for it is already logical (`pe-9` in ui/Select.svelte).
+ */
+[dir='rtl'] select:not([multiple]):not([size]) {
+	background-position: left 0.5rem center;
 }
 html:lang(ar) body,
 :lang(ar) :where(input, textarea, select, button),

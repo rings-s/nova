@@ -53,7 +53,7 @@
 	<p class="mt-1 text-sm text-fg-muted">{description}</p>
 
 	<p class="mt-6 flex items-baseline gap-1">
-		<span class="text-display-md font-semibold tracking-tight text-fg">
+		<span class="text-display-md text-fg">
 			{formatMoney(priceMonthly, currency)}
 		</span>
 		<span class="text-sm text-fg-muted">{t('/month')}</span>

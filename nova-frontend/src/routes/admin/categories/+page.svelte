@@ -2,7 +2,7 @@
 	import { t } from '$lib/i18n/index.svelte.js';
 	/**
 	 * The platform's service categories, which every salon files its services
-	 * under and the marketplace filters by. Only a NOVA administrator
+	 * under and the marketplace filters by. Only a Nuvyra administrator
 	 * (`users.is_superuser`, granted with `make superuser`) may open this page;
 	 * the API refuses anyone else whatever this page shows.
 	 *
@@ -127,12 +127,12 @@
 	}
 </script>
 
-<svelte:head><title>{t('Service categories')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Service categories')} — Nuvyra</title></svelte:head>
 
 <Container size="md" class="py-12 sm:py-16">
 	<div class="mx-auto max-w-2xl">
 		<PageHeader
-			eyebrow={t('NOVA administration')}
+			eyebrow={t('Nuvyra administration')}
 			title={t('Service categories')}
 			subtitle={t(
 				'Every business files its services under these, and customers filter the marketplace by them. Businesses cannot add their own.'
@@ -144,7 +144,7 @@
 		{:else if status === 'denied'}
 			<EmptyState
 				class="mt-10"
-				title={t('Only NOVA administrators can manage categories')}
+				title={t('Only Nuvyra administrators can manage categories')}
 				description={t('Businesses choose from the list when they add a service.')}
 			>
 				{#snippet icon()}<Icon name="shield-check" class="size-6" />{/snippet}

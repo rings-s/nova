@@ -71,7 +71,7 @@
 	);
 </script>
 
-<svelte:head><title>{t('Reviews')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Reviews')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Business')}

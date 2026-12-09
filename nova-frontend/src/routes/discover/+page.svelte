@@ -425,7 +425,7 @@
 </script>
 
 <svelte:head>
-	<title>{t('Discover salons, spas & clinics')} — NOVA</title>
+	<title>{t('Discover salons, spas & clinics')} — Nuvyra</title>
 	<meta
 		name="description"
 		content={t(
@@ -456,7 +456,7 @@
 				</span>
 				{t('Live availability in Riyadh, Jeddah & Khobar')}
 			</p>
-			<h1 class="mt-6 text-display-xl font-semibold tracking-tight text-balance text-fg">
+			<h1 class="mt-6 text-display-xl text-balance text-fg">
 				{t('Find your next treatment')}
 			</h1>
 			<div
@@ -746,7 +746,7 @@
 			<p class="text-xs font-semibold tracking-[0.14em] text-accent uppercase">
 				{t('Book a treatment')}
 			</p>
-			<h2 id="results-heading" class="mt-1.5 text-display-md font-semibold tracking-tight text-fg">
+			<h2 id="results-heading" class="mt-1.5 text-display-md text-fg">
 				{browsing ? t('All venues') : t('Results')}
 			</h2>
 		</div>
@@ -1073,10 +1073,10 @@
 
 <AssistantLauncher
 	marketplace
-	title={t('NOVA assistant')}
+	title={t('Nuvyra assistant')}
 	subtitle={t('Find a spa, salon or clinic and book it')}
 	intro={t(
-		'Tell me what you need, where and when. I search every business on NOVA, find a free time, and book it once you say yes.'
+		'Tell me what you need, where and when. I search every business on Nuvyra, find a free time, and book it once you say yes.'
 	)}
 	starters={[
 		t('Find me a spa in Riyadh this weekend'),

@@ -1,5 +1,5 @@
 /**
- * Core HTTP client for the NOVA FastAPI backend.
+ * Core HTTP client for the Nuvyra FastAPI backend.
  *
  * Every module under `$lib/api` calls through `http` here rather than raw
  * `fetch`, so auth headers, tenant paths, idempotency keys and the backend's
@@ -199,6 +199,32 @@ export async function apiFetch(path, options = {}) {
 	return text ? JSON.parse(text) : null;
 }
 
+/**
+ * A file the API sends back (a CSV export, a receipt photo), as a Blob with the
+ * filename it suggested. Same auth, refresh and error handling as `apiFetch`:
+ * a link or <img> cannot send the bearer token, so these are fetched here.
+ * @param {string} path @param {Omit<RequestOptions, 'method' | 'body'>} [options]
+ * @returns {Promise<{ blob: Blob, filename: string|null }>}
+ */
+export async function apiDownload(path, options = {}) {
+	const response = await requestWithAuthRetry(path, { ...options, method: 'GET' });
+	if (!response.ok) {
+		if (response.status === 401 && !options.skipAuth) auth.onUnauthorized();
+		const errorBody = await parseErrorBody(response);
+		throw new ApiError({
+			status: response.status,
+			code: errorBody?.code ?? 'unknown_error',
+			message: errorBody?.message ?? `Request failed with status ${response.status}.`,
+			field: errorBody?.field ?? null,
+			retryable: errorBody?.retryable ?? false,
+			correlationId: errorBody?.correlation_id ?? response.headers.get(CORRELATION_ID_HEADER)
+		});
+	}
+	const disposition = response.headers.get('content-disposition') ?? '';
+	const match = /filename="?([^";]+)"?/.exec(disposition);
+	return { blob: await response.blob(), filename: match ? match[1] : null };
+}
+
 /** Thin verb helpers so module files read as `http.get(path)` / `http.post(path, body)`. */
 export const http = {
 	/** @param {string} path @param {Omit<RequestOptions, 'method' | 'body'>} [options] */
@@ -210,7 +236,9 @@ export const http = {
 	/** @param {string} path @param {unknown} [body] @param {Omit<RequestOptions, 'method' | 'body'>} [options] */
 	patch: (path, body, options) => apiFetch(path, { ...options, method: 'PATCH', body }),
 	/** @param {string} path @param {Omit<RequestOptions, 'method' | 'body'>} [options] */
-	delete: (path, options) => apiFetch(path, { ...options, method: 'DELETE' })
+	delete: (path, options) => apiFetch(path, { ...options, method: 'DELETE' }),
+	/** @param {string} path @param {Omit<RequestOptions, 'method' | 'body'>} [options] */
+	download: (path, options) => apiDownload(path, options)
 };
 
 /**

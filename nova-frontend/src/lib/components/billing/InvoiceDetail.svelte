@@ -84,12 +84,15 @@
 				},
 				{
 					label: t('Commission'),
-					value: Number(invoice.commission_amount),
+					value: Math.max(
+						Number(invoice.commission_amount) + Number(invoice.settled_commission_amount ?? 0),
+						0
+					),
 					color: 'var(--chart-series-2)'
 				},
 				{
 					label: t('Payment processing'),
-					value: Number(invoice.processing_amount),
+					value: Number(invoice.processing_amount) + Number(invoice.settled_processing_amount ?? 0),
 					color: 'var(--chart-series-3)'
 				},
 				{ label: t('VAT'), value: Number(invoice.vat_amount), color: 'var(--chart-series-4)' }
@@ -97,6 +100,27 @@
 		})
 	);
 	let hasCharges = $derived(charges.parts.some((part) => part.value > 0));
+
+	/** What turns the month's charges into the amount due. */
+	let adjustments = $derived(
+		[
+			{
+				label: t('Already deducted from your payouts'),
+				value: Number(invoice.already_settled_amount ?? 0),
+				sign: -1
+			},
+			{
+				label: t('Credit from last month'),
+				value: Number(invoice.credit_brought_amount ?? 0),
+				sign: -1
+			},
+			{
+				label: t('Credit carried to next month'),
+				value: Number(invoice.credit_carried_amount ?? 0),
+				sign: 1
+			}
+		].filter((row) => row.value !== 0)
+	);
 </script>
 
 <div class="flex flex-col gap-6">
@@ -123,6 +147,19 @@
 		<PartsBar model={charges} currency={invoice.currency} />
 	{/if}
 
+	{#if adjustments.length}
+		<dl class="flex flex-col gap-1.5 rounded-control bg-surface-sunken px-4 py-3 text-sm">
+			{#each adjustments as row (row.label)}
+				<div class="flex items-center justify-between gap-3">
+					<dt class="text-fg-secondary">{row.label}</dt>
+					<dd class="font-medium text-fg tabular-nums">
+						{row.sign < 0 ? '−' : ''}{formatMoney(row.value, invoice.currency)}
+					</dd>
+				</div>
+			{/each}
+		</dl>
+	{/if}
+
 	<div>
 		<h3 class="mb-2 text-sm font-semibold text-fg">{t('Commission lines')}</h3>
 		{#if lines === null}
@@ -145,6 +182,9 @@
 							<div class="min-w-0">
 								<p class="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">
 									{classLabel(line.commission_class)}
+									{#if line.netted_payout_id}
+										<Badge tone="neutral" size="sm">{t('Deducted from payout')}</Badge>
+									{/if}
 									{#if line.reversed || line.is_reversal}
 										<Badge tone="warning" size="sm"
 											>{line.is_reversal ? t('Reversal') : t('Reversed')}</Badge

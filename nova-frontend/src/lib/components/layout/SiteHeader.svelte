@@ -15,18 +15,25 @@
 	import LanguageSwitch from '../ui/LanguageSwitch.svelte';
 	import TenantSwitcher from '../tenant/TenantSwitcher.svelte';
 	import Logo from './Logo.svelte';
+	import Container from '../marketing/Container.svelte';
 
 	let isPublic = $derived(isPublicChromeRoute(page.url.pathname));
 	// The dashboard draws its own chrome (sidebar + mobile top bar).
 	let isDashboard = $derived(page.url.pathname.startsWith('/app'));
 	let mobileOpen = $state(false);
+	// The release strip belongs to the marketing pages, not to booking or account flows.
+	const MARKETING_PAGES = /** @type {const} */ (['/', '/features', '/pricing', '/about']);
+	// Customers have no pricing page (it sends them to /discover), so no strip either.
+	let showAnnouncement = $derived(
+		!authStore.isCustomer && MARKETING_PAGES.some((path) => page.url.pathname === resolve(path))
+	);
 
 	$effect(() => {
 		page.url.pathname;
 		mobileOpen = false;
 	});
 
-	// The console link is for NOVA administrators only; `/admin` checks again.
+	// The console link is for Nuvyra administrators only; `/admin` checks again.
 	$effect(() => {
 		if (authStore.isAuthenticated) {
 			superuserStore.load(String(authStore.principal?.sub ?? '')).catch(() => {});
@@ -48,6 +55,12 @@
 		{ href: '/pricing', label: m('Pricing') },
 		{ href: '/discover', label: m('Book a treatment') }
 	];
+	// Customers have no pricing page (it sends them to /discover), so no link to it.
+	let navLinks = $derived(
+		authStore.isCustomer
+			? publicNavLinks.filter((link) => link.href !== '/pricing')
+			: publicNavLinks
+	);
 
 	/** @param {PublicNavHref} href */
 	function isActiveLink(href) {
@@ -67,38 +80,47 @@
 {#if isDashboard}
 	<!-- /app renders its own shell in routes/app/+layout.svelte -->
 {:else if isPublic}
-	<header class="sticky top-0 z-40 bg-canvas/75 backdrop-blur-xl">
-		<div class="mx-auto max-w-7xl px-3 py-2 sm:px-6 lg:px-8">
-			<div
-				class="overflow-hidden rounded-panel border border-line/70 bg-surface/90 shadow-raised backdrop-blur-xl"
+	{#if showAnnouncement}
+		<!-- The release strip: scrolls away, while the nav below stays. -->
+		<div class="bg-night text-reverse">
+			<Container
+				size="xl"
+				class="flex min-h-10 items-center justify-center py-2 text-center text-xs tracking-[-0.02em]"
 			>
-				<div
-					class="flex min-h-14 items-center justify-between gap-4 px-3 sm:min-h-16 sm:gap-6 sm:px-4"
+				<a
+					href={resolve('/pricing')}
+					class="group inline-flex items-center gap-1.5 rounded-sm focus-ring"
 				>
+					<span class="text-silver">{t('Every plan starts with a 7-day free trial.')}</span>
+					<span class="text-brand-400 group-hover:text-brand-300">{t('See pricing')}</span>
+					<Icon name="arrow-right" class="size-3 text-brand-400 rtl:rotate-180" />
+				</a>
+			</Container>
+		</div>
+	{/if}
+	<header class="sticky top-0 z-40 bg-surface shadow-nav">
+		<Container size="xl">
+			<div>
+				<div class="flex h-[3.75rem] items-center justify-between gap-4 sm:gap-6">
 					<!-- Brand -->
 					<div class="flex min-w-0 items-center gap-6 xl:gap-8">
 						<a
 							href={resolve('/')}
 							class="shrink-0 transition-opacity hover:opacity-80"
-							aria-label={t('NOVA home')}
+							aria-label={t('Nuvyra home')}
 						>
 							<Logo />
 						</a>
 
 						<!-- Desktop navigation -->
-						<nav
-							class="hidden items-center gap-1 rounded-card border border-line-subtle bg-surface-muted/60 p-1 lg:flex"
-							aria-label={t('Main navigation')}
-						>
-							{#each publicNavLinks as link (link.href)}
+						<nav class="hidden items-center gap-1 lg:flex" aria-label={t('Main navigation')}>
+							{#each navLinks as link (link.href)}
 								<a
 									href={resolve(link.href)}
 									aria-current={isActiveLink(link.href) ? 'page' : undefined}
 									class={[
-										'rounded-control px-3 py-2 text-[13px] font-medium transition-colors',
-										isActiveLink(link.href)
-											? 'bg-surface text-fg shadow-card'
-											: 'text-fg-secondary hover:bg-surface/70 hover:text-fg'
+										'rounded-control px-3 py-2 text-sm font-semibold tracking-[-0.01em] focus-ring transition-colors',
+										isActiveLink(link.href) ? 'text-fg' : 'text-fg-muted hover:text-fg'
 									].join(' ')}
 								>
 									{t(link.label)}
@@ -142,9 +164,7 @@
 				     below that uses the menu; one breakpoint for both, or a band of
 				     widths shows neither. -->
 					<div class="hidden shrink-0 items-center gap-2 lg:flex">
-						<div
-							class="flex items-center rounded-card border border-line-subtle bg-surface-muted/60 p-0.5"
-						>
+						<div class="flex items-center">
 							<LanguageSwitch />
 							<ThemeToggle />
 						</div>
@@ -162,9 +182,11 @@
 								{t('Sign out')}
 							</Button>
 						{:else}
-							<Button variant="ghost" size="sm" href={resolve('/login')}>{t('Sign in')}</Button>
+							<Button variant="ghost" size="sm" href={resolve('/login')} class="h-9 font-semibold"
+								>{t('Sign in')}</Button
+							>
 
-							<Button size="sm" href={resolve('/register')}>{t('Get started')}</Button>
+							<Button size="sm" href={resolve('/register')} class="h-9">{t('Get started')}</Button>
 						{/if}
 					</div>
 
@@ -199,10 +221,10 @@
 				{#if mobileOpen}
 					<div
 						id="site-mobile-menu"
-						class="max-h-[calc(100dvh-5rem)] overflow-y-auto border-t border-line/70 px-3 py-3 sm:px-4 lg:hidden"
+						class="max-h-[calc(100dvh-3.75rem)] overflow-y-auto border-t border-line px-1 py-3 lg:hidden"
 					>
 						<nav class="space-y-1" aria-label={t('Mobile navigation')}>
-							{#each publicNavLinks as link (link.href)}
+							{#each navLinks as link (link.href)}
 								<a
 									href={resolve(link.href)}
 									aria-current={isActiveLink(link.href) ? 'page' : undefined}
@@ -234,6 +256,16 @@
 								</a>
 							{/if}
 
+							{#if authStore.isAuthenticated}
+								<a
+									href={resolve('/account/security')}
+									class="flex items-center justify-between rounded-card px-3 py-3 text-sm font-medium text-fg-secondary hover:bg-surface-muted"
+								>
+									{t('Sign-in security')}
+									<Icon name="arrow-right" class="size-4 opacity-40 rtl:rotate-180" />
+								</a>
+							{/if}
+
 							{#if authStore.isStaff}
 								<a
 									href={resolve('/app')}
@@ -257,7 +289,7 @@
 
 						<div
 							class={[
-								'mt-4 border-t border-line/70 pt-4',
+								'mt-4 border-t border-line pt-4',
 								// Signed out, its only content is in the bar itself from `sm`.
 								!authStore.isAuthenticated && 'sm:hidden'
 							]}
@@ -285,11 +317,11 @@
 					</div>
 				{/if}
 			</div>
-		</div>
+		</Container>
 	</header>
 {:else}
 	<!-- Compact application/demo shell -->
-	<header class="border-b border-line bg-surface">
+	<header class="bg-surface shadow-nav">
 		<div
 			class="mx-auto flex min-h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8"
 		>
@@ -297,7 +329,7 @@
 				<a
 					href={resolve('/')}
 					class="shrink-0 transition-opacity hover:opacity-80"
-					aria-label={t('NOVA home')}
+					aria-label={t('Nuvyra home')}
 				>
 					<Logo />
 				</a>

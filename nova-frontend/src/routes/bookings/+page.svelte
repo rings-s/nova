@@ -31,6 +31,9 @@
 	import { issueTicket } from '$lib/api/queue.js';
 	import { savedTicket, saveTicket } from '$lib/stores/tickets.js';
 	import TicketCard from '$lib/components/ticket/TicketCard.svelte';
+	import ChatWidget from '$lib/components/ai/ChatWidget.svelte';
+	import { listAgents } from '$lib/api/ai.js';
+	import { formatDateTime } from '$lib/utils/datetime.js';
 
 	$effect(() => {
 		if (!authStore.isAuthenticated) {
@@ -57,6 +60,43 @@
 		/** @type {{ row: Row, ticket: import('$lib/stores/tickets.js').StoredTicket }|null} */ (null)
 	);
 	let ticketLoadingId = $state(/** @type {string|null} */ (null));
+
+	/**
+	 * "Get help": the business's customer service assistant, about this
+	 * booking. It reads the customer's own bookings and payments, asks them to
+	 * confirm a cancellation here, and hands anything else to the business.
+	 * Whether its model is up is asked when it is opened, per business.
+	 */
+	let helpFor = $state(/** @type {Row|null} */ (null));
+	let helpState = $state(/** @type {'checking'|'ready'|'offline'} */ ('checking'));
+
+	/** @param {Row} row */
+	function openHelp(row) {
+		helpFor = row;
+		helpState = 'checking';
+		listAgents(row.tenantId)
+			.then((catalog) => {
+				if (helpFor !== row) return;
+				helpState =
+					catalog.inference_available &&
+					catalog.agents.some((spec) => spec.name === 'customer_service_agent')
+						? 'ready'
+						: 'offline';
+			})
+			.catch(() => {
+				if (helpFor === row) helpState = 'offline';
+			});
+	}
+
+	/** Questions about the booking the help was opened from. @param {Row} row */
+	function helpStarters(row) {
+		const when = formatDateTime(row.booking.starts_at);
+		return [
+			t('Is my booking on {when} confirmed?', { when }),
+			t('Did my payment go through?'),
+			t('I want to cancel my booking on {when}.', { when })
+		];
+	}
 
 	/** Bookings a customer can still check in with. @param {Row} row */
 	function hasTicket(row) {
@@ -248,14 +288,14 @@
 </script>
 
 <svelte:head>
-	<title>{t('My bookings')} — NOVA</title>
+	<title>{t('My bookings')} — Nuvyra</title>
 </svelte:head>
 
 <Container size="lg" class="py-10 sm:py-14">
 	<PageHeader
 		eyebrow={t('Your account')}
 		title={t('My bookings')}
-		subtitle={t("Every appointment you've made across NOVA spas, salons and clinics.")}
+		subtitle={t("Every appointment you've made across Nuvyra spas, salons and clinics.")}
 	>
 		{#snippet actions()}
 			<Button href={resolve('/discover')} variant="outline">
@@ -363,6 +403,10 @@
 									{t('Cancel')}
 								</Button>
 							{/if}
+							<Button size="sm" variant="ghost" onclick={() => openHelp(row)}>
+								<Icon name="chat-bubble" class="size-4" />
+								{t('Get help')}
+							</Button>
 							<Button size="sm" variant="outline" href={resolve('/discover')}
 								>{t('Book again')}</Button
 							>
@@ -371,7 +415,9 @@
 				{/each}
 			</div>
 			<Alert tone="info" class="mt-6">
-				{t('Need to change a time or get directions? Reply to your WhatsApp confirmation message.')}
+				{t(
+					'A question about a booking or a payment? Press Get help on it. To change a time or get directions, reply to your WhatsApp confirmation message.'
+				)}
 			</Alert>
 		{/if}
 	{/if}
@@ -422,5 +468,40 @@
 			businessName={ticketFor.row.businessName}
 			status={ticketFor.row.booking.status}
 		/>
+	{/if}
+</Modal>
+
+<Modal
+	open={helpFor !== null}
+	onclose={() => (helpFor = null)}
+	title={t('Help with my booking')}
+	description={helpFor?.businessName ?? null}
+	size="lg"
+>
+	{#if helpFor}
+		{#if helpState === 'checking'}
+			<div class="flex justify-center py-10"><Spinner /></div>
+		{:else if helpState === 'offline'}
+			<p class="text-sm text-fg-secondary">
+				{t(
+					"The assistant isn't available right now. To reach the business, reply to your WhatsApp confirmation message."
+				)}
+			</p>
+		{:else}
+			{#key helpFor.booking.id}
+				<ChatWidget
+					tenantId={helpFor.tenantId}
+					agent="customer_service_agent"
+					businessId={helpFor.booking.business_id}
+					title={t('Help with my booking')}
+					subtitle={helpFor.businessName}
+					intro={t(
+						'I can check this booking and its payment, and start a cancellation for you to confirm. Anything else goes to the business.'
+					)}
+					starters={helpStarters(helpFor)}
+					class="h-[min(32rem,calc(100dvh-12rem))]"
+				/>
+			{/key}
+		{/if}
 	{/if}
 </Modal>

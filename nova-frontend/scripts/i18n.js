@@ -84,7 +84,7 @@ function audit() {
 			const text = match[1].replace(/\s+/g, ' ').trim();
 			if (
 				/[A-Za-z]{2,}/.test(text) &&
-				!/^(NOVA|SAR|— NOVA|English)$/.test(text) &&
+				!/^(Nuvyra|SAR|— Nuvyra|English)$/.test(text) &&
 				!text.includes('i18n-ignore')
 			)
 				found.push(text);

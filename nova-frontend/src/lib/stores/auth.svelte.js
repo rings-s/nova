@@ -137,17 +137,49 @@ export const authStore = {
 		return /** @type {string[]} */ (principal?.roles ?? []);
 	},
 
-	/** @param {{ email: string, password: string }} credentials */
+	/**
+	 * Signs in. An account with two-factor sign-in answers with a challenge
+	 * instead of tokens: finish with `completeTotpLogin`.
+	 * @param {{ email: string, password: string }} credentials
+	 * @returns {Promise<{ mfaToken: string } | null>} The challenge, or null when signed in.
+	 */
 	async login(credentials) {
 		status = 'authenticating';
 		try {
-			const tokens = await authApi.login(credentials);
-			applyTokens(tokens);
-			return tokens;
+			const answer = await authApi.login(credentials);
+			if ('mfa_required' in answer && answer.mfa_required) {
+				status = 'anonymous';
+				return { mfaToken: answer.mfa_token };
+			}
+			applyTokens(/** @type {import('../api/auth.js').TokenPair} */ (answer));
+			return null;
 		} catch (err) {
 			status = 'anonymous';
 			throw err;
 		}
+	},
+
+	/**
+	 * The second step of a two-factor sign-in.
+	 * @param {{ mfaToken: string, code?: string|null, recoveryCode?: string|null }} params
+	 */
+	async completeTotpLogin(params) {
+		status = 'authenticating';
+		try {
+			applyTokens(await authApi.loginWithTotp(params));
+		} catch (err) {
+			status = 'anonymous';
+			throw err;
+		}
+	},
+
+	/**
+	 * Takes the token pair `enableTotp` returns: turning it on revokes every
+	 * earlier token, this tab's included.
+	 * @param {import('../api/auth.js').TokenPair} tokens
+	 */
+	adoptTokens(tokens) {
+		applyTokens(tokens);
 	},
 
 	/** @param {{ email: string, password: string, fullName: string, phone?: string|null }} params */

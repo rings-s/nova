@@ -11,7 +11,7 @@ export const fieldBase = [
 	'placeholder:text-fg-subtle',
 	'transition-[border-color,box-shadow] duration-fast ease-out-premium',
 	'hover:border-fg-subtle',
-	'focus:border-brand-500 focus:ring-4 focus:ring-brand-500/15 focus:outline-none',
+	'focus:border-brand-600 focus:ring-4 focus:ring-brand-600/12 focus:outline-none',
 	'disabled:cursor-not-allowed disabled:bg-surface-muted disabled:opacity-60'
 ].join(' ');
 

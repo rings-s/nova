@@ -29,30 +29,34 @@
 	} = $props();
 
 	/*
-	 * One emphasis ladder: primary (brand, the page's main action) > secondary
-	 * (ink) > outline > ghost. `inverse`/`outline-inverse` are the same two
-	 * steps for a button on a colored or dark band.
+	 * One emphasis ladder: primary (action orange, the page's main action) >
+	 * secondary (ink) > outline > ghost. Flat fills, no inner highlights: the
+	 * orange does the work. Hover lightens to brand-400, pressed settles on
+	 * brand-500. `inverse`/`outline-inverse` are the same two steps for a
+	 * button on the night band.
 	 */
 	const variantClasses = {
 		primary:
-			'bg-brand-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.15),0_1px_2px_rgb(190_18_60/0.3)] hover:bg-brand-700',
+			'border border-brand-600 bg-brand-600 text-reverse hover:border-brand-400 hover:bg-brand-400 active:border-brand-500 active:bg-brand-500',
 		secondary:
-			'bg-slate-900 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.1)] hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white',
-		outline: 'border border-line-strong bg-surface text-fg shadow-card hover:bg-surface-muted',
+			'border border-ink bg-ink text-reverse hover:bg-ink/85 dark:border-reverse dark:bg-reverse dark:text-ink dark:hover:bg-white',
+		outline:
+			'border border-line-strong bg-surface text-fg hover:border-fg-subtle hover:bg-surface-muted',
 		ghost: 'text-fg-secondary hover:bg-surface-muted hover:text-fg',
-		danger: 'bg-red-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.15)] hover:bg-red-700',
+		danger: 'border border-red-600 bg-red-600 text-white hover:bg-red-700',
 		// A destructive action that isn't the row's main action (Remove, Revoke).
 		'danger-ghost':
 			'text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-500/10 dark:hover:text-red-300',
-		inverse: 'bg-white text-brand-700 shadow-raised hover:bg-white/90',
-		'outline-inverse': 'border border-white/40 text-white hover:bg-white/10'
+		inverse: 'border border-reverse bg-reverse text-ink hover:bg-white',
+		'outline-inverse': 'border border-white/30 text-reverse hover:border-white/60 hover:bg-white/5'
 	};
 
 	// Heights 32 / 40 / 48: every control in a row lines up with an Input (40).
+	// The 48 px standalone action is set in regular weight, per the brief.
 	const sizeClasses = {
-		sm: 'h-8 px-3 text-[13px] gap-1.5',
-		md: 'h-10 px-4 text-sm gap-2',
-		lg: 'h-12 px-6 text-[15px] gap-2',
+		sm: 'h-8 px-3 text-[13px] font-medium gap-1.5',
+		md: 'h-10 px-4 text-sm font-medium gap-2',
+		lg: 'h-12 px-5 text-sm gap-2',
 		// Square, for an icon-only button — give it an aria-label.
 		icon: 'size-10',
 		'icon-sm': 'size-8'
@@ -60,8 +64,8 @@
 
 	let classes = $derived(
 		[
-			'relative inline-flex shrink-0 select-none items-center justify-center rounded-control font-medium whitespace-nowrap',
-			'transition-[background-color,color,box-shadow,transform] duration-fast ease-out-premium active:scale-[0.98]',
+			'relative inline-flex shrink-0 select-none items-center justify-center rounded-control whitespace-nowrap',
+			'transition-[background-color,border-color,color] duration-base ease-out-premium',
 			'focus-ring',
 			'disabled:pointer-events-none disabled:opacity-50',
 			variantClasses[variant],

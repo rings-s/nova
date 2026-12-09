@@ -1,9 +1,9 @@
 <script>
-	import { t, i18n } from '$lib/i18n/index.svelte.js';
+	import { t, m, i18n } from '$lib/i18n/index.svelte.js';
 	import { tick, onDestroy } from 'svelte';
 	import { resolve } from '$app/paths';
 	/**
-	 * One conversation with a NOVA agent (docs/13), used by the staff AI
+	 * One conversation with a Nuvyra agent (docs/13), used by the staff AI
 	 * workspace (/app/ai) and the storefront assistant.
 	 *
 	 * - A tool's write (a held slot, a queue place, a booking) is already
@@ -22,12 +22,16 @@
 	 *   text, so they are rendered as-is.
 	 * - Local models are slow (a turn can take a minute on a laptop), so the
 	 *   pending state counts the seconds rather than spinning silently.
+	 * - Closing the widget (a new conversation, another agent, leaving the page)
+	 *   aborts a reply still on its way, and the server cancels that turn. Left
+	 *   running it would hold the caller's one turn at a time, and every message
+	 *   in the next conversation would be refused `ai_busy` until it finished.
 	 *
 	 * Wrap it in `{#key}` to start a new conversation: the session id is made
 	 * once per mount.
 	 */
 	import { forgetMyConversations, sendChatMessage } from '../../api/ai.js';
-	import { formatDateTime, formatRelative } from '../../utils/datetime.js';
+	import { formatDate, formatDateTime, formatRelative } from '../../utils/datetime.js';
 	import { errorMessage } from '../../utils/errors.js';
 	import Button from '../ui/Button.svelte';
 	import Badge from '../ui/Badge.svelte';
@@ -38,6 +42,9 @@
 	import { saveTicket } from '../../stores/tickets.js';
 	import { customerTenantsStore } from '../../stores/customerTenants.svelte.js';
 	import { toastStore } from '../../stores/toast.svelte.js';
+	import GenUiReply from '../../genui/GenUiReply.svelte';
+	import { buildProgram } from '../../genui/program.js';
+	import { showPanel } from '../../genui/panels.js';
 
 	/**
 	 * @type {{
@@ -49,8 +56,9 @@
 	 *   subtitle?: string|null,
 	 *   starters?: string[],
 	 *   referralToken?: string|null,
-	 *   send?: ((params: { sessionId: string, message: string, locale: string, confirmHoldToken: string|null }) => Promise<import('../../api/ai.js').AiChatResponse>)|null,
+	 *   send?: ((params: { sessionId: string, message: string, locale: string, confirmHoldToken: string|null, signal: AbortSignal }) => Promise<import('../../api/ai.js').AiChatResponse>)|null,
 	 *   intro?: string|null,
+	 *   genui?: boolean,
 	 *   class?: string
 	 * }}
 	 */
@@ -65,10 +73,69 @@
 		referralToken = null,
 		send = null,
 		intro = null,
+		genui = false,
 		class: className = 'h-[32rem]'
 	} = $props();
 
 	const sessionId = crypto.randomUUID();
+
+	/**
+	 * What each read is called under an answer: the records it rests on. A
+	 * source is a read that happened (the server lists it), never the model's
+	 * claim; one not named here is left out rather than shown as a tool name.
+	 */
+	const SOURCE_LABELS = /** @type {Record<string, string>} */ ({
+		business_facts: m('Business records'),
+		get_overview: m('Business overview'),
+		get_breakdown: m('Breakdown'),
+		get_forecast: m('Trend'),
+		render_chart: m('Chart data'),
+		get_financial_summary: m('Financial summary'),
+		get_subscription: m('Subscription'),
+		get_plan_comparison: m('Plans'),
+		list_recent_invoices: m('Invoices'),
+		get_invoice: m('Invoice'),
+		explain_commission_line: m('Commission line'),
+		get_day_schedule: m('Day schedule'),
+		get_queue_board: m('Queue board'),
+		list_listing_gaps: m('Listing check'),
+		list_branches: m('Branches'),
+		search_services: m('Services'),
+		get_provider_info: m('Providers'),
+		find_available_times: m('Free times'),
+		get_available_slots: m('Free times'),
+		find_times_at_business: m('Free times'),
+		get_queue_length: m('Walk-in queue'),
+		get_queue_position: m('Walk-in queue'),
+		list_my_bookings: m('Your bookings'),
+		get_booking_status: m('Your bookings'),
+		get_payment_status: m('Your payments'),
+		search_businesses: m('Marketplace listings'),
+		get_business_details: m('Business records'),
+		search_knowledge: m('Knowledge base')
+	});
+
+	/** A date-only `YYYY-MM-DD`, as the reader writes dates. @param {string} day */
+	const day = (day) => formatDate(`${day}T00:00:00Z`, i18n.locale, { timeZone: 'UTC' });
+
+	/**
+	 * "Financial summary (1 Nov 2026 – 28 Nov 2026), Subscription".
+	 * @param {import('../../api/ai.js').AiChatResponse|undefined} r
+	 */
+	function sourcesLine(r) {
+		const parts = (r?.sources ?? [])
+			.filter((source) => SOURCE_LABELS[source.tool])
+			.map((source) => {
+				const label = t(SOURCE_LABELS[source.tool]);
+				if (!source.date_from || !source.date_to) return label;
+				const span =
+					source.date_from === source.date_to
+						? day(source.date_from)
+						: `${day(source.date_from)} – ${day(source.date_to)}`;
+				return `${label} (${span})`;
+			});
+		return [...new Set(parts)].join(i18n.locale === 'ar' ? '، ' : ', ');
+	}
 
 	/**
 	 * @typedef {{ role: 'user'|'assistant', text: string, response?: import('../../api/ai.js').AiChatResponse }} ChatMessage
@@ -84,7 +151,12 @@
 	let scroller = $state();
 	/** @type {ReturnType<typeof setInterval>|undefined} */
 	let timer;
-	onDestroy(() => clearInterval(timer));
+	/** The reply on its way, aborted if this conversation closes first. */
+	const inFlight = new AbortController();
+	onDestroy(() => {
+		clearInterval(timer);
+		inFlight.abort();
+	});
 
 	async function scrollToEnd() {
 		await tick();
@@ -110,8 +182,9 @@
 
 		try {
 			// The agent answers in the language the page is in.
+			const signal = inFlight.signal;
 			const response = send
-				? await send({ sessionId, message: text, locale: i18n.locale, confirmHoldToken })
+				? await send({ sessionId, message: text, locale: i18n.locale, confirmHoldToken, signal })
 				: await sendChatMessage(tenantId ?? '', {
 						sessionId,
 						message: text,
@@ -120,7 +193,8 @@
 						customerId,
 						agent,
 						referralToken,
-						confirmHoldToken
+						confirmHoldToken,
+						signal
 					});
 			messages = [...messages, { role: 'assistant', text: response.reply, response }];
 			// Kept on this device, so My bookings shows this same QR rather than
@@ -132,6 +206,8 @@
 				customerTenantsStore.add(ticket.tenant_id, ticket.business_name);
 			}
 		} catch (err) {
+			// Aborted because the widget closed: nobody is left to tell.
+			if (inFlight.signal.aborted) return;
 			error = errorMessage(err);
 		} finally {
 			clearInterval(timer);
@@ -150,7 +226,7 @@
 		if (
 			!confirm(
 				t(
-					'Delete your conversations with every NOVA assistant? Your bookings and tickets are kept.'
+					'Delete your conversations with every Nuvyra assistant? Your bookings and tickets are kept.'
 				)
 			)
 		)
@@ -180,6 +256,40 @@
 			event.preventDefault();
 			ask(draft);
 		}
+	}
+
+	/**
+	 * The reply as an OpenUI program: the text, notices, offers, proposals and
+	 * follow-ups. Tickets and charts stay native (see `genui/program.js`).
+	 * @param {import('../../api/ai.js').AiChatResponse} r
+	 * @param {boolean} latest
+	 */
+	function programFor(r, latest) {
+		return buildProgram(r, {
+			canConfirm: latest && !r.tickets.length,
+			canSuggest: latest && !sending,
+			labels: {
+				followUp: t('Someone from the business will get back to you about this.'),
+				proposalNote: t('A proposal only — nothing has been changed.'),
+				confirm: t('Yes, book it'),
+				sources: sourcesLine(r) ? t('From: {sources}', { sources: sourcesLine(r) }) : '',
+				hold: (hold) => ({
+					time: formatDateTime(hold.starts_at),
+					detail: t('Held for you — expires {when}', { when: formatRelative(hold.expires_at) })
+				}),
+				queue: (place) =>
+					t('Queue place #{place}', { place: place.place_in_line }) +
+					(place.estimated_wait_minutes !== null
+						? ` — ${t('~{minutes} min', { minutes: place.estimated_wait_minutes })}`
+						: ''),
+				cancel: (pending) =>
+					t('Cancel the booking on {time}? Confirm from your bookings list.', {
+						time: formatDateTime(pending.starts_at)
+					}),
+				basis: (metric) => t('Based on: {metric}', { metric }),
+				panel: showPanel
+			}
+		});
 	}
 
 	/**
@@ -254,25 +364,42 @@
 			{:else}
 				{@const r = message.response}
 				<div class="flex flex-col items-start gap-2">
-					<div
-						class="max-w-[85%] rounded-card rounded-ss-sm border border-line bg-surface-sunken px-3.5 py-2.5 text-sm leading-relaxed text-fg"
-					>
-						<p class="whitespace-pre-line">{message.text}</p>
-						{#if r?.degraded}
-							<div class="mt-2">
-								<Badge tone="warning" size="sm">{t('Fallback answer')}</Badge>
-							</div>
+					{#if genui && r}
+						<GenUiReply
+							program={programFor(r, index === messages.length - 1)}
+							onconfirm={(token) => {
+								const hold = r.held_slots.find((h) => h.hold_token === token);
+								if (hold) confirmHold(hold);
+							}}
+							onsuggest={(text) => ask(text)}
+						/>
+						{#if r.degraded}<Badge tone="warning" size="sm">{t('Fallback answer')}</Badge>{/if}
+					{:else}
+						<div
+							class="max-w-[85%] rounded-card rounded-ss-sm border border-line bg-surface-sunken px-3.5 py-2.5 text-sm leading-relaxed text-fg"
+						>
+							<p class="whitespace-pre-line">{message.text}</p>
+							{#if r?.degraded}
+								<div class="mt-2">
+									<Badge tone="warning" size="sm">{t('Fallback answer')}</Badge>
+								</div>
+							{/if}
+						</div>
+						{#if !r?.degraded && sourcesLine(r)}
+							<p class="max-w-[85%] text-xs text-fg-muted">
+								{t('From: {sources}', { sources: sourcesLine(r) })}
+							</p>
 						{/if}
-					</div>
+					{/if}
 
 					{#if r}
-						{#if r.follow_up_opened}
+						{#if r.follow_up_opened && !genui}
 							<Alert tone="warning" class="max-w-[85%]"
 								>{t('Someone from the business will get back to you about this.')}</Alert
 							>
 						{/if}
 
-						{#each r.held_slots as hold (hold.hold_token)}
+						{#each genui ? [] : r.held_slots as hold (hold.hold_token)}
 							<div
 								class="flex w-full max-w-[85%] flex-wrap items-center justify-between gap-3 rounded-card border border-emerald-500/30 bg-emerald-50/70 px-3.5 py-3 text-sm dark:bg-emerald-500/10"
 							>
@@ -302,7 +429,7 @@
 							/>
 						{/each}
 
-						{#each r.queue_places as place (place.entry_id)}
+						{#each genui ? [] : r.queue_places as place (place.entry_id)}
 							<Alert tone="info" class="max-w-[85%]">
 								{t('Queue place #{place}', { place: place.place_in_line })}
 								{place.estimated_wait_minutes !== null
@@ -311,7 +438,7 @@
 							</Alert>
 						{/each}
 
-						{#each r.pending_cancellations as pending (pending.booking_id)}
+						{#each genui ? [] : r.pending_cancellations as pending (pending.booking_id)}
 							<Alert tone="warning" class="max-w-[85%]">
 								{t('Cancel the booking on {time}? Confirm from your bookings list.', {
 									time: formatDateTime(pending.starts_at)
@@ -336,7 +463,7 @@
 							</div>
 						{/if}
 
-						{#if r.proposed_actions.length}
+						{#if r.proposed_actions.length && !genui}
 							<div class="grid w-full grid-cols-1 gap-2 md:grid-cols-2">
 								{#each r.proposed_actions as action (action.id)}
 									<div class="rounded-card border border-line bg-surface p-3.5 shadow-card">
@@ -358,7 +485,7 @@
 							</div>
 						{/if}
 
-						{#if r.suggested_actions.length && index === messages.length - 1 && !sending}
+						{#if r.suggested_actions.length && index === messages.length - 1 && !sending && !genui}
 							<div class="flex max-w-[85%] flex-wrap gap-2">
 								{#each r.suggested_actions as suggestion (suggestion)}
 									<button

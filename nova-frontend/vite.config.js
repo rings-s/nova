@@ -19,8 +19,11 @@ function apiOrigin(mode) {
 	}
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
 	const api = apiOrigin(mode);
+	// Under `vite dev` only: when the dev server drops, Vite's client polls for it
+	// from a worker it builds from a blob: URL. A built app starts no blob worker.
+	const devWorkers = command === 'serve' ? [/** @type {const} */ ('blob:')] : [];
 	return {
 		plugins: [
 			tailwindcss(),
@@ -47,6 +50,7 @@ export default defineConfig(({ mode }) => {
 						// https image; business photos come from the API.
 						'img-src': ['self', 'data:', 'blob:', 'https:', ...api],
 						'media-src': ['self', 'blob:'],
+						'worker-src': ['self', ...devWorkers],
 						// Moyasar's Payment Form posts card details straight to its API.
 						'connect-src': ['self', 'https://api.moyasar.com', ...api],
 						'object-src': ['none'],
@@ -56,7 +60,7 @@ export default defineConfig(({ mode }) => {
 					}
 				}
 			}),
-			// Installable app: a web manifest, icons from static/Logo.png
+			// Installable app: a web manifest, icons from the brand SVG
 			// (pwa-assets.config.js) and a service worker that precaches only the
 			// build's static files. Pages are rendered per request, with a CSP nonce
 			// and the caller's data, so no HTML is cached and there is no offline
@@ -78,15 +82,15 @@ export default defineConfig(({ mode }) => {
 				pwaAssets: { config: true, overrideManifestIcons: true },
 				manifest: {
 					id: '/',
-					name: 'NOVA',
-					short_name: 'NOVA',
+					name: 'Nuvyra',
+					short_name: 'Nuvyra',
 					description:
 						'GCC-focused AI booking and customer operations platform for wellness and beauty centers',
 					start_url: '/',
 					scope: '/',
 					display: 'standalone',
-					theme_color: '#e11d48',
-					background_color: '#f8fafc'
+					theme_color: '#ff3d00',
+					background_color: '#ffffff'
 				},
 				workbox: {
 					navigateFallback: null,

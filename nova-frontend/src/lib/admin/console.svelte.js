@@ -1,5 +1,5 @@
 /**
- * The platform console's shared state: whether the signed-in account is a NOVA
+ * The platform console's shared state: whether the signed-in account is a Nuvyra
  * administrator, and the table list for the sidebar. Loaded once by
  * `routes/admin/+layout.svelte`; the pages under it read it.
  *

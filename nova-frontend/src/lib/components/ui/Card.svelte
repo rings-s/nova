@@ -31,7 +31,7 @@
 		[
 			'block rounded-card border border-line bg-surface shadow-card',
 			interactive || href
-				? 'transition-[border-color,box-shadow,transform] duration-base ease-out-premium hover:-translate-y-0.5 hover:border-line-strong hover:shadow-raised focus-ring'
+				? 'transition-[border-color,box-shadow] duration-slow ease-in-out hover:border-line-strong hover:shadow-raised focus-ring'
 				: '',
 			className
 		].join(' ')

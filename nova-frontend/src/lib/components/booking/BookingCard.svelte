@@ -1,8 +1,10 @@
 <script>
+	import { t } from '$lib/i18n/index.svelte.js';
 	import { bookingSourceLabel } from '$lib/i18n/labels.js';
 	import { formatDate, formatTime } from '../../utils/datetime.js';
 	import { formatMoney } from '../../utils/money.js';
 	import Icon from '../ui/Icon.svelte';
+	import Badge from '../ui/Badge.svelte';
 	import BookingStatusBadge from './BookingStatusBadge.svelte';
 
 	/**
@@ -42,6 +44,12 @@
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
 			<p class="font-semibold text-fg">{title ?? formatDate(booking.starts_at)}</p>
 			<BookingStatusBadge status={booking.status} />
+			{#if booking.visit_id && booking.visit_position != null}
+				<!-- One leg of several services back to back, paid once (ADR-0023). -->
+				<Badge tone="info" size="sm">
+					{t('Visit · part {n}', { n: booking.visit_position + 1 })}
+				</Badge>
+			{/if}
 		</div>
 		<p class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
 			<span class="font-medium text-fg-secondary tabular-nums">

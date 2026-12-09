@@ -1,7 +1,7 @@
 <script>
 	import { t } from '$lib/i18n/index.svelte.js';
 	/**
-	 * Paying for a plan, in NOVA's own page: what is being bought on one side,
+	 * Paying for a plan, in Nuvyra's own page: what is being bought on one side,
 	 * Moyasar's card form (themed to match, `MoyasarForm`) on the other.
 	 *
 	 * Opening the page opens the checkout (`startPlanCheckout`), so a reload
@@ -108,7 +108,7 @@
 </script>
 
 <svelte:head>
-	<title>{t('Checkout')} · NOVA</title>
+	<title>{t('Checkout')} · Nuvyra</title>
 </svelte:head>
 
 <div class="mb-4">

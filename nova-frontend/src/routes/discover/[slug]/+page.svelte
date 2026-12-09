@@ -6,7 +6,7 @@
 	 * calendar where the time is chosen (in a modal) and the booking made.
 	 * Browsing needs no account; booking needs a signed-in customer.
 	 *
-	 * `recordReferral` fires once on mount — the marketplace click NOVA's own
+	 * `recordReferral` fires once on mount — the marketplace click Nuvyra's own
 	 * billing traces commission to (ADR-0008). Its token is kept for the
 	 * booking page (`rememberReferral`), which sends it on `createBooking` so
 	 * the booking is attributed `marketplace`.
@@ -85,7 +85,7 @@
 </script>
 
 <svelte:head>
-	<title>{storefront ? pickBilingual(storefront, 'name') : t('Storefront')} — NOVA</title>
+	<title>{storefront ? pickBilingual(storefront, 'name') : t('Storefront')} — Nuvyra</title>
 </svelte:head>
 
 {#snippet step(/** @type {number} */ n, /** @type {string} */ label, /** @type {boolean} */ done)}
@@ -126,7 +126,7 @@
 			{/if}
 			<div class="flex flex-wrap items-end justify-between gap-8">
 				<div class="max-w-2xl min-w-0">
-					<h1 class="text-display-lg font-semibold tracking-tight text-fg">
+					<h1 class="text-display-lg text-fg">
 						{pickBilingual(storefront, 'name')}
 					</h1>
 					{#if i18n.locale === 'en' && storefront.name_ar}

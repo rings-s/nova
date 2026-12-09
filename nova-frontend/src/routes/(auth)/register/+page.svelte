@@ -37,7 +37,7 @@
 	function handleSuccess(user, details) {
 		if (details.intent === 'business_owner') {
 			toastStore.success(
-				t('{name} is on NOVA.', {
+				t('{name} is on Nuvyra.', {
 					name: (details.tenant && pickBilingual(details.tenant, 'name')) || t('Your business')
 				})
 			);
@@ -56,10 +56,12 @@
 	const as = page.url.searchParams.get('as');
 	const initialIntent =
 		as === 'business' ? 'business_owner' : as === 'customer' ? 'customer' : null;
+	// `?email=` from the landing page's work-email field; only a prefill.
+	const initialEmail = (page.url.searchParams.get('email') ?? '').slice(0, 254);
 </script>
 
 <svelte:head>
-	<title>{t('Create account')} — NOVA</title>
+	<title>{t('Create account')} — Nuvyra</title>
 </svelte:head>
 
 <div class="animate-scale-in rounded-panel border border-line bg-surface p-7 shadow-overlay sm:p-9">
@@ -74,18 +76,18 @@
 	<div class="mt-8">
 		<p class="text-xs font-semibold tracking-wider text-accent uppercase">{t('Get started')}</p>
 
-		<h1 class="mt-2 text-display-md font-semibold tracking-tight text-fg">
-			{t('Create your NOVA account')}
+		<h1 class="mt-2 text-display-md text-fg">
+			{t('Create your Nuvyra account')}
 		</h1>
 
 		<p class="mt-2 max-w-sm text-sm leading-6 text-fg-muted">
-			{t('Book appointments as a customer, or set up your spa, salon or clinic on NOVA.')}
+			{t('Book appointments as a customer, or set up your spa, salon or clinic on Nuvyra.')}
 		</p>
 	</div>
 
 	<!-- Form -->
 	<div class="mt-7">
-		<RegisterForm onsuccess={handleSuccess} {initialIntent} />
+		<RegisterForm onsuccess={handleSuccess} {initialIntent} {initialEmail} />
 	</div>
 
 	<!-- Login -->

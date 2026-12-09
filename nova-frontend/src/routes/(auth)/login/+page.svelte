@@ -29,7 +29,7 @@
 </script>
 
 <svelte:head>
-	<title>{t('Sign in')} — NOVA</title>
+	<title>{t('Sign in')} — Nuvyra</title>
 </svelte:head>
 
 <div class="animate-scale-in rounded-panel border border-line bg-surface p-7 shadow-overlay sm:p-9">
@@ -44,8 +44,8 @@
 	<div class="mt-8">
 		<p class="text-xs font-semibold tracking-wider text-accent uppercase">{t('Welcome back')}</p>
 
-		<h1 class="mt-2 text-display-md font-semibold tracking-tight text-fg">
-			{t('Sign in to NOVA')}
+		<h1 class="mt-2 text-display-md text-fg">
+			{t('Sign in to Nuvyra')}
 		</h1>
 
 		<p class="mt-2 max-w-sm text-sm leading-6 text-fg-muted">
@@ -61,7 +61,7 @@
 	<!-- Register -->
 	<div class="mt-8 border-t border-line-subtle pt-6 text-center">
 		<p class="text-sm text-fg-muted">
-			{t('New to NOVA?')}
+			{t('New to Nuvyra?')}
 			<a href={resolve('/register')} class="ms-1 font-semibold text-accent hover:underline">
 				{t('Create an account')}
 			</a>

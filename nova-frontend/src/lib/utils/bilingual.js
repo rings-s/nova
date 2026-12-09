@@ -1,5 +1,5 @@
 /**
- * NOVA stores bilingual text as `name_en`/`name_ar` column pairs (ADR-0004,
+ * Nuvyra stores bilingual text as `name_en`/`name_ar` column pairs (ADR-0004,
  * both required). This picks the right one for the active locale, with a
  * fallback so a missing translation never renders blank.
  */

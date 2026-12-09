@@ -1,6 +1,6 @@
-# NOVA frontend
+# Nuvyra frontend
 
-The web app for NOVA: the public marketplace, the customer pages (bookings, tickets, the
+The web app for Nuvyra: the public marketplace, the customer pages (bookings, tickets, the
 assistant), and the staff dashboard at `/app`. SvelteKit 2 with Svelte 5 runes, JavaScript with
 JSDoc types (no TypeScript sources), Tailwind CSS 4, served by `adapter-node`. English and Arabic,
 right-to-left included.

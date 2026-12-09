@@ -5,11 +5,9 @@
 	import { authStore } from '$lib/stores/auth.svelte.js';
 	import Button from '$lib/components/ui/Button.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import Badge from '$lib/components/ui/Badge.svelte';
 	import Container from '$lib/components/marketing/Container.svelte';
 	import Section from '$lib/components/marketing/Section.svelte';
 	import SectionHeading from '$lib/components/marketing/SectionHeading.svelte';
-	import GradientBlob from '$lib/components/marketing/GradientBlob.svelte';
 
 	// Illustrative prices only; the billing page shows the API's. `tier` is the
 	// real PlanTier, carried to the billing page so the choice opens checkout.
@@ -17,20 +15,20 @@
 		{
 			tier: 'solo',
 			name: m('Solo'),
-			priceMonthly: 400,
+			priceMonthly: 700,
 			description: m('One location, one provider.'),
 			label: m('For independent operators'),
 			features: [
 				m('Booking & walk-in queue'),
 				m('WhatsApp confirmations & reminders'),
-				m('Deposits via Moyasar'),
+				m('Deposits with Mada & Apple Pay'),
 				m('Marketplace listing')
 			]
 		},
 		{
 			tier: 'studio',
 			name: m('Studio'),
-			priceMonthly: 600,
+			priceMonthly: 900,
 			description: m('A small team, multiple providers.'),
 			label: m('For growing teams'),
 			features: [
@@ -44,7 +42,7 @@
 		{
 			tier: 'chain',
 			name: m('Chain'),
-			priceMonthly: 1200,
+			priceMonthly: 1500,
 			perBranch: true,
 			description: m('Multiple locations under one account.'),
 			label: m('For multi-location businesses'),
@@ -77,7 +75,7 @@
 		{
 			q: m('How does the marketplace commission work?'),
 			a: m(
-				'A booking that arrives through the NOVA marketplace carries a referral, and a small commission applies to that booking alongside your subscription. Bookings made directly through your own storefront are not affected.'
+				'A booking that arrives through the Nuvyra marketplace carries a referral, and a small commission applies to that booking alongside your subscription. Bookings made directly through your own storefront are not affected.'
 			)
 		},
 		{
@@ -89,7 +87,7 @@
 		{
 			q: m('Do you take a cut of deposits?'),
 			a: m(
-				'No. Deposits and payments go through Moyasar under your own account. NOVA does not hold customer funds.'
+				'No. Deposits and payments go to your own payment account. Nuvyra does not hold customer funds.'
 			)
 		},
 		{
@@ -114,11 +112,11 @@
 </script>
 
 <svelte:head>
-	<title>{t('Pricing')} — NOVA</title>
+	<title>{t('Pricing')} — Nuvyra</title>
 	<meta
 		name="description"
 		content={t(
-			"Simple monthly pricing for NOVA's booking, queue, payments and business management platform."
+			"Simple monthly pricing for Nuvyra's booking, queue, payments and business management platform."
 		)}
 	/>
 </svelte:head>
@@ -127,26 +125,21 @@
 <!-- HERO -->
 <!-- ========================================================= -->
 
-<Section tone="canvas" padding="tight" class="pt-16 sm:pt-24">
-	<GradientBlob variant="hero" />
-
+<Section tone="sunken" padding="tight" class="pt-16 sm:pt-24">
 	<Container size="xl">
 		<div class="mx-auto max-w-4xl text-center">
-			<p
-				class="inline-flex items-center gap-2 rounded-full border border-line bg-surface/80 px-3 py-1 text-xs font-medium text-fg-secondary backdrop-blur"
-			>
-				<span class="size-1.5 rounded-full bg-brand-500"></span>
+			<p class="font-label text-xs tracking-[0.04em] text-fg-muted uppercase">
 				{t('Simple monthly pricing')}
 			</p>
 
-			<h1 class="mt-6 text-display-2xl font-semibold tracking-tight text-fg">
+			<h1 class="mt-4 text-display-xl text-fg">
 				{t('Choose the plan that fits')}
-				<span class="text-accent">{t('your business.')}</span>
+				{t('your business.')}
 			</h1>
 
 			<p class="mx-auto mt-6 max-w-2xl text-body-lg text-fg-muted">
 				{t(
-					'Every plan includes the core NOVA operating system. Start small and expand as your team and locations grow.'
+					'Every plan includes the core Nuvyra operating system. Start small and expand as your team and locations grow.'
 				)}
 			</p>
 
@@ -182,43 +175,30 @@
 <!-- PRICING -->
 <!-- ========================================================= -->
 
-<Section tone="canvas" padding="none" class="pt-6 pb-20 sm:pb-28">
+<Section tone="sunken" padding="none" class="pt-6 pb-20 sm:pb-28">
 	<Container size="xl">
-		<div class="grid items-stretch gap-5 lg:grid-cols-3">
+		<!-- Equal footing for every tier: they differ by content, not by elevation. -->
+		<div class="grid items-stretch gap-6 lg:grid-cols-3">
 			{#each tiers as tier, i (tier.name)}
-				<div
-					class={[
-						'relative flex flex-col rounded-panel border bg-surface p-6 transition-[border-color,box-shadow] duration-base ease-out-premium sm:p-8',
-						tier.featured
-							? 'border-brand-300 shadow-raised ring-4 ring-brand-500/10 dark:border-brand-500/40'
-							: 'border-line shadow-card hover:border-line-strong hover:shadow-raised'
-					].join(' ')}
-				>
-					<!-- Featured badge -->
-					{#if tier.featured}
-						<div class="absolute -top-3 left-1/2 -translate-x-1/2">
-							<Badge tone="accent" size="sm">{t('Most popular')}</Badge>
-						</div>
-					{/if}
-
+				<div class="relative flex flex-col rounded-md bg-surface p-6 sm:p-8">
 					<!-- Tier header -->
 					<div>
 						<div class="flex items-start justify-between gap-4">
 							<div>
-								<p class="text-xs font-semibold tracking-wider text-accent uppercase">
+								<p class="font-label text-xs tracking-[0.04em] text-fg-muted uppercase">
 									{String(i + 1).padStart(2, '0')}
+									{#if tier.featured}
+										<span class="text-accent">· {t('Most popular')}</span>
+									{/if}
 								</p>
 
-								<h2 class="mt-2 text-2xl font-semibold tracking-tight text-fg">
+								<h2 class="mt-3 text-display-lg text-fg">
 									{t(tier.name)}
 								</h2>
 							</div>
 
 							<div
-								class={[
-									'flex size-10 items-center justify-center rounded-control',
-									tier.featured ? 'bg-accent-soft text-accent' : 'bg-surface-muted text-fg-muted'
-								].join(' ')}
+								class="flex size-10 items-center justify-center rounded-control bg-surface-muted text-fg-muted"
 							>
 								<Icon
 									name={tier.name === 'Solo'
@@ -239,7 +219,7 @@
 					<!-- Price -->
 					<div class="mt-7 border-y border-line-subtle py-6">
 						<div class="flex items-end gap-1">
-							<span class="text-4xl font-semibold tracking-tight text-fg tabular-nums">
+							<span class="text-display-xl text-fg tabular-nums">
 								{tier.priceMonthly}
 							</span>
 
@@ -255,20 +235,16 @@
 
 					<!-- Features -->
 					<div class="flex-1">
-						<p class="mt-6 text-xs font-semibold tracking-wider text-fg-subtle uppercase">
+						<p class="mt-6 font-label text-xs tracking-[0.04em] text-fg-muted uppercase">
 							{t('Includes')}
 						</p>
 
 						<ul class="mt-4 space-y-3">
 							{#each tier.features as feature (feature)}
 								<li class="flex items-start gap-3">
-									<span
-										class="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent"
-									>
-										<Icon name="check" class="size-3" />
-									</span>
+									<Icon name="check" class="mt-0.5 size-4 shrink-0 text-fg" />
 
-									<span class="text-sm text-fg-secondary">
+									<span class="text-[15px] text-fg-secondary">
 										{t(feature)}
 									</span>
 								</li>
@@ -278,12 +254,7 @@
 
 					<!-- CTA -->
 					<div class="mt-8">
-						<Button
-							size="lg"
-							variant={tier.featured ? 'primary' : 'outline'}
-							href={planHref(tier.tier)}
-							class="w-full"
-						>
+						<Button size="lg" href={planHref(tier.tier)} class="w-full">
 							{t('Start with {plan}', { plan: t(tier.name) })}
 						</Button>
 					</div>
@@ -292,9 +263,7 @@
 		</div>
 
 		<!-- Pricing note -->
-		<div
-			class="mx-auto mt-8 flex max-w-3xl items-start gap-3 rounded-card border border-line bg-surface-sunken p-4"
-		>
+		<div class="mx-auto mt-8 flex max-w-3xl items-start gap-3 rounded-card bg-surface p-4">
 			<Icon name="info" class="mt-0.5 size-4 text-fg-subtle" />
 
 			<p class="text-xs leading-relaxed text-fg-muted">
@@ -310,12 +279,12 @@
 <!-- WHAT'S INCLUDED -->
 <!-- ========================================================= -->
 
-<Section tone="sunken" class="border-y border-line">
+<Section tone="canvas">
 	<Container size="xl">
 		<SectionHeading
 			align="center"
 			eyebrow={t('Every plan')}
-			title={t('The NOVA foundation stays the same')}
+			title={t('The Nuvyra foundation stays the same')}
 			subtitle={t(
 				'Your plan determines scale and access — not whether you get the core operating system.'
 			)}
@@ -323,7 +292,7 @@
 
 		<div class="mx-auto mt-12 grid max-w-5xl gap-4 sm:grid-cols-2 lg:grid-cols-4">
 			{#each included as item (item.title)}
-				<div class="rounded-card border border-line bg-surface p-5 shadow-card">
+				<div class="rounded-card bg-surface-sunken p-6">
 					<div
 						class="flex size-10 items-center justify-center rounded-control bg-accent-soft text-accent"
 					>
@@ -350,67 +319,33 @@
 <Section tone="canvas">
 	<Container size="md">
 		<SectionHeading
-			align="center"
+			size="feature"
 			eyebrow={t('Questions')}
 			title={t('Pricing, without the fine print.')}
 			subtitle={t('A few answers before you get started.')}
 		/>
 
-		<div class="mt-10 space-y-3">
+		<div class="mt-10 border-t border-line">
 			{#each faqs as item (item.q)}
-				<details
-					class="group overflow-hidden rounded-card border border-line bg-surface shadow-card transition-shadow open:shadow-raised"
-				>
+				<details class="group border-b border-line">
 					<summary
-						class="flex cursor-pointer list-none items-center justify-between gap-5 rounded-card px-5 py-4 text-[15px] font-semibold text-fg focus-ring marker:content-none [&::-webkit-details-marker]:hidden"
+						class="flex min-h-14 cursor-pointer list-none items-center justify-between gap-5 py-4 text-base text-fg focus-ring marker:content-none [&::-webkit-details-marker]:hidden"
 					>
 						<span>{t(item.q)}</span>
 
-						<span
-							class="flex size-7 shrink-0 items-center justify-center rounded-control bg-surface-muted text-fg-muted transition-transform duration-200 group-open:rotate-45"
-						>
-							<Icon name="plus" class="size-4" />
-						</span>
+						<Icon
+							name="chevron-down"
+							class="size-4 shrink-0 text-fg-muted transition-transform duration-200 group-open:rotate-180"
+						/>
 					</summary>
 
-					<div class="border-t border-line-subtle px-5 pt-4 pb-5">
-						<p class="text-sm leading-relaxed text-fg-muted">
+					<div class="pb-5">
+						<p class="max-w-2xl text-[15px] leading-relaxed text-fg-muted">
 							{t(item.a)}
 						</p>
 					</div>
 				</details>
 			{/each}
-		</div>
-	</Container>
-</Section>
-
-<!-- ========================================================= -->
-<!-- CTA -->
-<!-- ========================================================= -->
-
-<Section
-	tone="dark"
-	padding="tight"
-	class="mx-4 my-16 rounded-panel sm:mx-6 lg:mx-auto lg:max-w-7xl"
->
-	<GradientBlob variant="corner" />
-	<Container size="md" class="relative py-8 text-center sm:py-12">
-		<h2 class="text-display-lg font-semibold tracking-tight text-white">
-			{t('Ready to run your business on NOVA?')}
-		</h2>
-
-		<p class="mt-4 text-body-lg text-white/80">
-			{t('Start with the plan that fits today. Move up when your business grows.')}
-		</p>
-
-		<div class="mt-8 flex flex-wrap justify-center gap-3">
-			<Button size="lg" variant="inverse" href={`${resolve('/register')}?as=business`}>
-				{t('Start 7-day free trial')}
-			</Button>
-
-			<Button size="lg" variant="outline-inverse" href={resolve('/features')}>
-				{t('Explore features')}
-			</Button>
 		</div>
 	</Container>
 </Section>

@@ -72,7 +72,7 @@ POST /v1/messages/template
 		banking: {
 			title: m('Deposits & payments'),
 			tag: m('Financial infrastructure'),
-			highlight: m('Card details handled by Moyasar, not NOVA'),
+			highlight: m('Card details never touch Nuvyra'),
 			codeSnippet: `// Simplified example
 POST /v1/payments
 {
@@ -81,7 +81,7 @@ POST /v1/payments
   "source": { "type": "applepay" }
 }`,
 			description: m(
-				'A deposit can be required to confirm a booking. Card and Mada details are captured directly by Moyasar — they never pass through or get stored on NOVA servers.'
+				'A deposit can be required to confirm a booking. Card and Mada details are captured directly by the payment provider — they never pass through or get stored on Nuvyra servers.'
 			)
 		}
 	};
@@ -103,7 +103,7 @@ POST /v1/payments
 			title: m('Deterministic slot holds'),
 			subtitle: m('No double-booking'),
 			body: m(
-				'When a walk-in at reception and an online customer reach for the same slot, NOVA holds it for the first checkout to complete — so the same appointment is never sold twice.'
+				'When a walk-in at reception and an online customer reach for the same slot, Nuvyra holds it for the first checkout to complete — so the same appointment is never sold twice.'
 			)
 		},
 		{
@@ -111,15 +111,15 @@ POST /v1/payments
 			title: m('WhatsApp as core infrastructure'),
 			subtitle: m('No forced app downloads'),
 			body: m(
-				"Rather than asking clients to install a separate app, NOVA sends confirmations and reminders on WhatsApp — the channel they're already using."
+				"Rather than asking clients to install a separate app, Nuvyra sends confirmations and reminders on WhatsApp — the channel they're already using."
 			)
 		},
 		{
 			icon: 'credit-card',
 			title: m('GCC financial integration'),
-			subtitle: m('Moyasar, Mada & Apple Pay'),
+			subtitle: m('Mada, Apple Pay & cards'),
 			body: m(
-				'Deposits and payments run through Moyasar, supporting Mada, Apple Pay and card payments. NOVA never holds customer funds or touches card details directly.'
+				'Deposits and payments support Mada, Apple Pay and cards. Nuvyra never holds customer funds or touches card details directly.'
 			)
 		}
 	];
@@ -149,19 +149,17 @@ POST /v1/payments
 		{
 			label: m('Deposit & no-show protection'),
 			legacy: m('No deposits, or manual bank transfers coordinated over WhatsApp screenshots.'),
-			nova: m(
-				'A deposit collected at booking time through Moyasar, credited automatically to the bill.'
-			)
+			nova: m('A deposit collected at booking time, credited automatically to the bill.')
 		}
 	];
 </script>
 
 <svelte:head>
-	<title>{t('About')} — NOVA</title>
+	<title>{t('About')} — Nuvyra</title>
 	<meta
 		name="description"
 		content={t(
-			"Learn about NOVA's mission: replacing fragmented spa, salon and clinic software with a unified, bilingual operating system engineered for Saudi Arabia and the GCC."
+			"Learn about Nuvyra's mission: replacing fragmented spa, salon and clinic software with a unified, bilingual operating system engineered for Saudi Arabia and the GCC."
 		)}
 	/>
 </svelte:head>
@@ -172,22 +170,19 @@ POST /v1/payments
 	<Container size="xl">
 		<!-- Status ribbon -->
 		<div class="flex items-center justify-center">
-			<p
-				class="inline-flex items-center gap-2 rounded-full border border-line bg-surface/80 px-3 py-1 text-xs font-medium text-fg-secondary backdrop-blur"
-			>
-				<span class="size-1.5 rounded-full bg-brand-500"></span>
+			<p class="font-label text-xs tracking-[0.04em] text-fg-muted uppercase">
 				{t('Built for the GCC · Riyadh, Jeddah, Dubai')}
 			</p>
 		</div>
 
 		<!-- Core Headline -->
 		<div class="mx-auto mt-6 max-w-4xl text-center">
-			<h1 class="text-display-2xl font-semibold tracking-tight text-fg">
+			<h1 class="text-display-2xl text-fg">
 				{t('Built for the reality of GCC salons, spas & clinics')}
 			</h1>
 			<p class="mx-auto mt-6 max-w-2xl text-body-lg text-fg-muted">
 				{t(
-					'Booking, walk-ins, WhatsApp and payments are usually four disconnected tools stitched together by hand. NOVA brings them into one platform, built around how a spa, salon or clinic actually runs its day.'
+					'Booking, walk-ins, WhatsApp and payments are usually four disconnected tools stitched together by hand. Nuvyra brings them into one platform, built around how a spa, salon or clinic actually runs its day.'
 				)}
 			</p>
 			<div class="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -201,17 +196,17 @@ POST /v1/payments
 		</div>
 
 		<!-- Interactive Architecture Stack Viewer -->
-		<div class="mt-16 overflow-hidden rounded-panel border border-line bg-surface shadow-overlay">
+		<div class="mt-16 overflow-hidden rounded-card border border-line bg-surface shadow-raised">
 			<!-- Stack Header Bar -->
 			<div
 				class="flex flex-wrap items-center justify-between gap-4 border-b border-line bg-surface-sunken px-6 py-4"
 			>
 				<div>
-					<p class="text-xs font-semibold tracking-wider text-fg-subtle uppercase">
+					<p class="font-label text-xs tracking-[0.04em] text-fg-muted uppercase">
 						{t('Under the hood')}
 					</p>
 					<p class="text-sm font-medium text-fg">
-						{t('How NOVA solves the problems spas, salons and clinics actually have')}
+						{t('How Nuvyra solves the problems spas, salons and clinics actually have')}
 					</p>
 				</div>
 				<Tabs
@@ -264,16 +259,16 @@ POST /v1/payments
 	<Container size="xl">
 		<SectionHeading
 			align="center"
-			eyebrow={t('Why NOVA exists')}
+			eyebrow={t('Why Nuvyra exists')}
 			title={t('A unified OS vs. a patchwork of foreign tools')}
 			subtitle={t(
-				"Most spas, salons and clinics run on 4 disconnected systems that don't speak to each other. NOVA replaces the chaos with a single source of truth."
+				"Most spas, salons and clinics run on 4 disconnected systems that don't speak to each other. Nuvyra replaces the chaos with a single source of truth."
 			)}
 		/>
 
 		<div class="mt-12 grid gap-6 md:grid-cols-2">
 			<!-- Fragmented legacy box -->
-			<div class="rounded-panel border border-line bg-surface p-6 shadow-card sm:p-8">
+			<div class="rounded-card border border-line bg-surface p-6 sm:p-8">
 				<div class="flex items-center gap-3">
 					<span
 						class="flex size-8 items-center justify-center rounded-full bg-surface-muted text-fg-muted"
@@ -288,7 +283,7 @@ POST /v1/payments
 				<ul class="mt-6 space-y-3.5">
 					{#each comparisons as item (item.label)}
 						<li class="rounded-card border border-line bg-surface-sunken p-4">
-							<p class="text-xs font-semibold tracking-wider text-fg-subtle uppercase">
+							<p class="font-label text-xs tracking-[0.04em] text-fg-muted uppercase">
 								{t(item.label)}
 							</p>
 							<p class="mt-1 text-sm text-fg-muted">{t(item.legacy)}</p>
@@ -297,25 +292,23 @@ POST /v1/payments
 				</ul>
 			</div>
 
-			<!-- NOVA unified box -->
-			<div
-				class="rounded-panel border border-brand-300 bg-surface p-6 shadow-raised ring-4 ring-brand-500/10 sm:p-8 dark:border-brand-500/40"
-			>
+			<!-- Nuvyra unified box -->
+			<div class="rounded-card border border-brand-600/40 bg-surface p-6 sm:p-8">
 				<div class="flex items-center gap-3">
 					<span
 						class="flex size-8 items-center justify-center rounded-full bg-brand-600 text-white"
 					>
 						<Icon name="check" class="size-4" />
 					</span>
-					<h3 class="text-lg font-semibold text-fg">{t('The NOVA way')}</h3>
+					<h3 class="text-lg font-semibold text-fg">{t('The Nuvyra way')}</h3>
 				</div>
-				<p class="mt-3 text-sm text-fg-muted">{t('How a venue operates with NOVA:')}</p>
+				<p class="mt-3 text-sm text-fg-muted">{t('How a venue operates with Nuvyra:')}</p>
 				<ul class="mt-6 space-y-3.5">
 					{#each comparisons as item (item.label)}
 						<li
 							class="rounded-card border border-brand-100 bg-accent-soft/60 p-4 dark:border-brand-500/20"
 						>
-							<p class="text-xs font-semibold tracking-wider text-accent uppercase">
+							<p class="font-label text-xs tracking-[0.04em] text-fg-muted uppercase">
 								{t(item.label)}
 							</p>
 							<p class="mt-1 text-sm text-fg">{t(item.nova)}</p>
@@ -372,7 +365,7 @@ POST /v1/payments
 		<div class="grid items-center gap-10 lg:grid-cols-12">
 			<div class="space-y-4 lg:col-span-6">
 				<Badge tone="accent">{t('Security & privacy')}</Badge>
-				<h2 class="text-display-md font-semibold tracking-tight text-fg">
+				<h2 class="text-display-md text-fg">
 					{t('Tenant isolation, built into the database')}
 				</h2>
 				<p class="text-body-lg text-fg-muted">
@@ -399,9 +392,9 @@ POST /v1/payments
 							class="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
 						/>
 						<span
-							><strong>{t('Cards handled by Moyasar:')}</strong>
+							><strong>{t('Cards handled by the payment provider:')}</strong>
 							{t(
-								"Card and Mada details are captured directly by Moyasar and never touch NOVA's servers."
+								"Card and Mada details are captured directly by the payment provider and never touch Nuvyra's servers."
 							)}</span
 						>
 					</li>
@@ -420,7 +413,7 @@ POST /v1/payments
 				</ul>
 			</div>
 			<div class="lg:col-span-6">
-				<div class="rounded-panel border border-line bg-surface-sunken p-8">
+				<div class="rounded-card bg-surface-sunken p-8">
 					<h3 class="text-base font-semibold text-fg">{t('Built with PDPL in mind')}</h3>
 					<p class="mt-2 text-sm text-fg-muted">
 						{t(
@@ -452,21 +445,16 @@ POST /v1/payments
 </Section>
 
 <!-- Call to Action -->
-<Section
-	tone="dark"
-	padding="tight"
-	class="mx-4 mb-16 rounded-panel sm:mx-6 lg:mx-auto lg:max-w-7xl"
->
-	<GradientBlob variant="corner" />
+<Section tone="dark" padding="band">
 	<Container size="md" class="relative py-8 text-center sm:py-12">
-		<h2 class="text-display-lg font-semibold tracking-tight text-white">
-			{t('Bring your business onto NOVA')}
+		<h2 class="text-display-xl tracking-[-0.03em] text-reverse">
+			{t('Bring your business onto Nuvyra')}
 		</h2>
-		<p class="mt-4 text-body-lg text-white/80">
+		<p class="mt-4 text-body-lg text-silver">
 			{t('Set up your storefront, services and providers in minutes.')}
 		</p>
 		<div class="mt-8 flex flex-wrap justify-center gap-3">
-			<Button size="lg" variant="inverse" href={`${resolve('/register')}?as=business`}>
+			<Button size="lg" href={`${resolve('/register')}?as=business`}>
 				{t('Start 7-day free trial')}
 			</Button>
 			<Button size="lg" variant="outline-inverse" href={resolve('/discover')}>

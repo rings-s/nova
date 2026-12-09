@@ -2,7 +2,7 @@
  * admin — nova_backend/app/modules/catalog/router.py (`admin_router`) and
  * nova_backend/app/modules/admin/router.py (the platform console, below)
  *
- * What every business on NOVA shares, edited by a NOVA administrator
+ * What every business on Nuvyra shares, edited by a Nuvyra administrator
  * (`users.is_superuser`) and nobody else, whatever their role in a salon. The
  * backend refuses anyone else with 403 `forbidden`.
  */

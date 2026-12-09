@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { parseCoordinates } from '../../../lib/map/coordinates.js';
 import { cityCenter } from '../../../lib/map/cities.js';
+import { rowsToWindows, windowsToRows } from '../../../lib/utils/workingHours.js';
 
 // The catalog's location flows against a stubbed API: an owner puts a branch on
 // the map when adding it, and sets, moves or removes the pin on one that exists.
@@ -87,7 +88,7 @@ function providerRow(id, name, isActive = true) {
  * what the page sent, and the tiles it asked OpenStreetMap for.
  * @param {import('@playwright/test').Page} page
  * @param {ReturnType<typeof branch>[]} [existing]
- * @param {{ services?: any[], providers?: any[], assignments?: { provider_id: string, service_id: string }[] }} [rows]
+ * @param {{ services?: any[], providers?: any[], assignments?: { provider_id: string, service_id: string }[], windows?: any[] }} [rows]
  */
 async function signInAndStub(page, existing = [], rows = {}) {
 	const now = Math.floor(Date.now() / 1000);
@@ -123,6 +124,9 @@ async function signInAndStub(page, existing = [], rows = {}) {
 		assignments: [...(rows.assignments ?? [])],
 		/** @type {{ provider_id: string, service_id: string }[]} */ assigned: [],
 		/** @type {{ provider_id: string, service_id: string }[]} */ unassigned: [],
+		/** Every provider's saved weekly windows, and each `PUT` body sent. */
+		windows: [...(rows.windows ?? [])],
+		/** @type {any[][]} */ savedWindows: [],
 		/** What the map service answers: a place, `null` for nowhere, or a status to fail with. */
 		/** @type {(lat: number) => object | number} */
 		place: (lat) =>
@@ -260,6 +264,21 @@ async function signInAndStub(page, existing = [], rows = {}) {
 				(a) => a.provider_id !== pair.provider_id || a.service_id !== pair.service_id
 			);
 			return route.fulfill({ status: 204, headers: cors });
+		}
+		const schedule = path.match(new RegExp(`^/tenants/${TENANT}/schedules/providers/([^/]+)$`));
+		if (schedule && method === 'GET') {
+			return respond({ provider_id: schedule[1], windows: state.windows });
+		}
+		if (schedule && method === 'PUT') {
+			/** @type {{ windows: { start_minute: number, end_minute: number }[] }} */
+			const { windows } = request.postDataJSON();
+			// As `WorkingWindowIn` does: a window must end after it starts, within its day.
+			if (windows.some((w) => !(w.end_minute > w.start_minute && w.end_minute <= 1440))) {
+				return respond({ error: { code: 'validation_error', message: 'Invalid window.' } }, 422);
+			}
+			state.savedWindows.push(windows);
+			state.windows = windows;
+			return respond({ provider_id: schedule[1], windows });
 		}
 		const position = path.match(new RegExp(`^${catalog}/locations/([^/]+)/position$`));
 		if (method === 'PATCH' && position) {
@@ -911,5 +930,90 @@ test.describe('who performs a service', () => {
 			.poll(() => state.unassigned)
 			.toEqual([{ provider_id: 'prov-2', service_id: 'svc-1' }]);
 		expect(state.assigned).toEqual([]);
+	});
+});
+
+test.describe('working hours', () => {
+	/** @param {Record<number, [string, string]>} open @returns {import('../../../lib/utils/workingHours.js').HoursRow[]} */
+	const rows = (open) =>
+		Array.from({ length: 7 }, (_, weekday) => ({
+			weekday,
+			open: weekday in open,
+			start: open[weekday]?.[0] ?? '09:00',
+			end: open[weekday]?.[1] ?? '17:00'
+		}));
+
+	test('closing at 00:00 is the end of the day, not minute 0', () => {
+		expect(rowsToWindows(rows({ 0: ['16:00', '00:00'] })).windows).toEqual([
+			{ weekday: 0, start_minute: 960, end_minute: 1440 }
+		]);
+	});
+
+	test('closing before opening runs past midnight into the next day', () => {
+		expect(rowsToWindows(rows({ 6: ['16:00', '01:00'] })).windows).toEqual([
+			{ weekday: 0, start_minute: 0, end_minute: 60 },
+			{ weekday: 6, start_minute: 960, end_minute: 1440 }
+		]);
+	});
+
+	test('an empty time, equal times, or a night that runs into the next opening are refused', () => {
+		expect(rowsToWindows(rows({ 2: ['09:00', ''] })).problem).toEqual({
+			weekday: 2,
+			code: 'missing_time'
+		});
+		expect(rowsToWindows(rows({ 2: ['09:00', '09:00'] })).problem?.code).toBe('same_time');
+		expect(rowsToWindows(rows({ 0: ['20:00', '03:00'], 1: ['02:00', '10:00'] })).problem).toEqual({
+			weekday: 0,
+			code: 'runs_into_next_day'
+		});
+	});
+
+	test('what is saved reads back as the rows it was typed as', () => {
+		const typed = rows({ 0: ['16:00', '01:00'], 1: ['16:00', '01:00'], 3: ['09:00', '00:00'] });
+		const read = windowsToRows(/** @type {any} */ (rowsToWindows(typed).windows));
+		expect(read.splitShifts).toBe(false);
+		expect(read.rows).toEqual(typed);
+	});
+
+	test('a split shift is reported, not mistaken for a night shift', () => {
+		const read = windowsToRows([
+			{ weekday: 0, start_minute: 540, end_minute: 780 },
+			{ weekday: 0, start_minute: 960, end_minute: 1260 }
+		]);
+		expect(read.splitShifts).toBe(true);
+		expect(read.rows[0]).toMatchObject({ open: true, start: '09:00', end: '13:00' });
+	});
+
+	test('an owner saves a shift past midnight and one closing at midnight', async ({ page }) => {
+		const state = await signInAndStub(page, [branch('location-1', 'Main branch', RIYADH)], {
+			providers: [providerRow('prov-1', 'Ahmed')],
+			windows: [
+				{ weekday: 0, start_minute: 960, end_minute: 1440 },
+				{ weekday: 1, start_minute: 0, end_minute: 60 }
+			]
+		});
+		await page.goto('/app/catalog');
+		await page.getByRole('tab', { name: 'Providers' }).click();
+		await page.getByRole('button', { name: 'Hours' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Working hours — Ahmed' });
+
+		// Saved as two windows, shown as the one night it is.
+		await expect(dialog.getByLabel('Monday opens')).toHaveValue('16:00');
+		await expect(dialog.getByLabel('Monday closes')).toHaveValue('01:00');
+		await expect(dialog.getByLabel('Tuesday opens')).toHaveCount(0);
+
+		await dialog.getByLabel('Wednesday').check();
+		await dialog.getByLabel('Wednesday opens').fill('10:00');
+		await dialog.getByLabel('Wednesday closes').fill('00:00');
+		await dialog.getByRole('button', { name: 'Save hours' }).click();
+
+		await expect(page.getByText('Working hours saved.')).toBeVisible();
+		expect(state.savedWindows).toEqual([
+			[
+				{ weekday: 0, start_minute: 960, end_minute: 1440 },
+				{ weekday: 1, start_minute: 0, end_minute: 60 },
+				{ weekday: 2, start_minute: 600, end_minute: 1440 }
+			]
+		]);
 	});
 });
