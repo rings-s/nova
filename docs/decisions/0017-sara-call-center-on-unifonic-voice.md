@@ -5,14 +5,20 @@
 Accepted — 2026-10-22. Amends ADR-0015: on a phone call, pressing 1 on the keypad stands in for the
 chat's "Yes, book it" button. ADR-0011's rule that no agent confirms a booking still holds.
 
+> **Carrier superseded — 2026-12-09, [ADR-0025](0025-telnyx-for-calls-and-whatsapp.md).** Telnyx
+> Call Control carries Sara's calls; Unifonic and `integrations/voice/unifonic.py` are removed.
+> What follows about Unifonic's webhook loop, its field names and its silence on a hang-up
+> describes the code of 2026-10-22. Sara herself, the keypad rules, caller verification,
+> reminders and her Qwen3-TTS voice are unchanged.
+
 ## Context
 
 The owner asked for a call-center employee named Sara for the AI agents: a phone number a salon's
-customers can ring, answered by NOVA's own agent rather than a third party's. Only the carrying of
+customers can ring, answered by Nuvyra's own agent rather than a third party's. Only the carrying of
 the call is bought in. The constraints:
 
 - The numbers must be Saudi (+966) and the provider licensed for voice in the Kingdom.
-- NOVA keeps the brain: the same `AiChatService`, tools and domain rules as the chat agents, so
+- Nuvyra keeps the brain: the same `AiChatService`, tools and domain rules as the chat agents, so
   nothing a phone call can do bypasses a rule the app enforces.
 - Caller ID can be forged. A number is not an identity (docs/14 TM-01's lesson).
 - The chat agents' model is a small local one (qwen3-1.7b on a CPU) that takes minutes per turn. A
@@ -25,7 +31,7 @@ the call is bought in. The constraints:
 Unifonic (Riyadh, CST-licensed, already the region's SMS/WhatsApp provider) runs a call as a loop
 of webhooks. A number's inbound application fetches a URL we host; we answer with JSON (`say` this,
 then listen at `responseUrl`); Unifonic recognises the caller's speech and POSTs the text, and any
-keys pressed, to that URL; we answer with the next instruction. That loop is exactly NOVA's
+keys pressed, to that URL; we answer with the next instruction. That loop is exactly Nuvyra's
 turn-based `AiChatService.chat()`, so no media server, SIP trunk or streaming speech pipeline is
 needed. The cost is walk-in-style turns: the caller cannot interrupt Sara, and she speaks with
 Unifonic's built-in Arabic voice.
@@ -82,7 +88,7 @@ customer the call (or a staff member) acts for.
 ### Saudi dialect, not Modern Standard Arabic
 
 Sara speaks the everyday Saudi dialect, never MSA. The prompt lists words to use and the MSA forms
-to avoid, with an example reply. Every fixed phrase NOVA says without the model (the greeting,
+to avoid, with an example reply. Every fixed phrase Nuvyra says without the model (the greeting,
 "press 1", the code prompts, the reminder) is written in that dialect. All of them use the polite
 plural (تبون، اضغطوا), which is courteous and fits any caller. Times are said the way a Saudi says
 them, not read as digits: on a call, the tools hand the model `local_time` as "بكرة الساعة أربع ونص
@@ -100,11 +106,11 @@ about 13,000 Saudi-dialect utterances. It has one baked-in speaker, `ksa_speaker
 or 8 kHz audio. Its authors say it is not production-ready, and that long passages can drift into
 Arabic that sounds foreign. Sara's replies are at most two sentences.
 
-NOVA does not load the model. It calls an OpenAI-compatible `POST /v1/audio/speech` server
+Nuvyra does not load the model. It calls an OpenAI-compatible `POST /v1/audio/speech` server
 (`integrations/voice/speech.py`, the `VOICE_TTS_*` settings). vLLM-Omni serves Qwen3-TTS that way on
 a CUDA GPU, at 8000 Hz for the phone line.
 
-> **Superseded in part by ADR-0018 (2026-10-23):** the server is NOVA's own `tts` compose service
+> **Superseded in part by ADR-0018 (2026-10-23):** the server is Nuvyra's own `tts` compose service
 > (`infra/tts`), which runs the fine-tune through its `qwen-tts` package and resamples to 8000 Hz,
 > rather than vLLM-Omni. The request and everything after it are unchanged. Each reply's clip is kept in Redis under an HMAC of voice
 and words, served at `GET /webhooks/voice/audio/{key}.wav`, and played by Unifonic (`play`). The

@@ -27,11 +27,13 @@ from app.core.schemas import Page
 from app.core.security import Principal, get_principal
 from app.core.throttling import write_rate_limit
 from app.db.session import bypass_tenant_scope, set_tenant_scope
+from app.integrations.payments.bnpl import BnplGateway
 from app.modules.billing.dependencies import build_billing_service, subscription_checkout_tenant
 from app.modules.identity.dependencies import RequirePermission
 from app.modules.identity.domain import StaffPermission
 from app.modules.payment.dependencies import (
     build_payment_service,
+    get_bnpl_gateways,
     get_payment_gateway,
     get_payment_service,
     get_webhook_processor,
@@ -40,14 +42,16 @@ from app.modules.payment.dependencies import (
 from app.modules.payment.domain import (
     Payment,
     PaymentAmountMismatchError,
+    PaymentStatus,
     PaymentVerificationError,
     WebhookSignatureError,
 )
-from app.modules.payment.exceptions import UnknownWebhookPaymentError
+from app.modules.payment.exceptions import PaymentNotConfirmedError, UnknownWebhookPaymentError
 from app.modules.payment.schemas import (
     CreatePaymentIntentRequest,
     PaymentFormConfigOut,
     PaymentIntentOut,
+    PaymentOptionOut,
     PaymentOut,
     RefundPaymentRequest,
     WebhookAckOut,
@@ -125,6 +129,33 @@ async def create_payment_intent(
     await guard.complete(status_code=status.HTTP_201_CREATED, body=out.model_dump(mode="json"))
     await session.commit()
     return out
+
+
+@router.get("/options", response_model=list[PaymentOptionOut])
+async def list_payment_options(
+    tenant_id: UUID,
+    booking_id: UUID,
+    service: Annotated[PaymentService, Depends(get_payment_service)],
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> list[PaymentOptionOut]:
+    """The ways this booking can be paid, and what each would charge now.
+
+    `card` (Moyasar's form: cards, and Apple Pay where offered) takes the
+    deposit; `tabby` and `tamara` take the full price in instalments (ADR-0022).
+    `available` is false for a provider this deployment has no keys for, or
+    whose limits the amount falls outside. Guarded on the booking, like the
+    intent itself.
+    """
+    await service.bookings.assert_visible_to(booking_id, principal)
+    return [
+        PaymentOptionOut(
+            method=option.method,  # type: ignore[arg-type]
+            amount=option.amount.amount,
+            currency=option.amount.currency,
+            available=option.available,
+        )
+        for option in await service.payment_options(booking_id)
+    ]
 
 
 @router.get("/{payment_id}", response_model=PaymentOut)
@@ -296,7 +327,7 @@ async def moyasar_webhook(
         await session.commit()
         return WebhookAckOut(status="ignored")
 
-    # A payment on a plan checkout: NOVA's own revenue, which billing owns,
+    # A payment on a plan checkout: Nuvyra's own revenue, which billing owns,
     # not a salon's takings. The same verification applies (billing checks
     # Moyasar's record of the payment before activating anything).
     plan_tenant = (
@@ -382,3 +413,124 @@ async def moyasar_webhook(
     await processor.events.mark_processed(event, now=datetime.now(UTC), tenant_id=tenant_id)
     await session.commit()
     return WebhookAckOut(status="processed")
+
+
+async def _bnpl_webhook(
+    provider: str,
+    request: Request,
+    session: AsyncSession,
+    processor: PaymentWebhookProcessor,
+    bnpl: dict[str, BnplGateway],
+) -> WebhookAckOut:
+    """Tabby's and Tamara's webhooks, in Moyasar's order: verify, record and
+    de-duplicate, find the tenant, then apply what the provider's *own record*
+    of the order says. The notification itself decides nothing."""
+    gateway = bnpl[provider]
+    try:
+        body = json.loads(await request.body())
+    except json.JSONDecodeError:
+        raise WebhookSignatureError() from None
+    if not isinstance(body, dict):
+        raise WebhookSignatureError()
+    headers = {key.lower(): value for key, value in request.headers.items()}
+    if not gateway.verify_webhook(headers=headers, query=dict(request.query_params), body=body):
+        raise WebhookSignatureError()
+
+    await bypass_tenant_scope(session)
+    processor.provider = provider
+    event, is_duplicate = await processor.record_external(
+        external_id=gateway.webhook_event_id(body),
+        event_type=str(body.get("event_type") or body.get("status") or "") or None,
+        payload=body,
+    )
+    if is_duplicate:
+        await session.commit()
+        return WebhookAckOut(status="duplicate")
+
+    order_id = gateway.webhook_order_id(body)
+    if body.get("is_test") is True and get_settings().env == "production":
+        await processor.events.mark_processed(
+            event, now=datetime.now(UTC), error="test-mode event on a live deployment"
+        )
+        await session.commit()
+        return WebhookAckOut(status="ignored")
+    if not order_id:
+        await processor.events.mark_processed(
+            event, now=datetime.now(UTC), error="payload had no order id"
+        )
+        await session.commit()
+        return WebhookAckOut(status="ignored")
+
+    try:
+        tenant_id = await processor.resolve_tenant(order_id)
+    except UnknownWebhookPaymentError:
+        await processor.events.mark_processed(
+            event, now=datetime.now(UTC), error="no local payment for order id"
+        )
+        await session.commit()
+        logger.warning("bnpl_webhook_unknown_payment", extra={"provider": provider})
+        return WebhookAckOut(status="unknown_payment")
+
+    await set_tenant_scope(session, tenant_id)
+    service = build_payment_service(session, tenant_id, bnpl=bnpl)
+    try:
+        payment = await service.apply_bnpl_order(provider, order_id, webhook_verified=True)
+    except PaymentVerificationError as exc:
+        await processor.events.mark_processed(
+            event, now=datetime.now(UTC), tenant_id=tenant_id, error=exc.message
+        )
+        await session.commit()
+        logger.error(
+            "bnpl_webhook_not_verified",
+            extra={"provider": provider, "tenant_id": str(tenant_id), "reason": exc.code},
+        )
+        return WebhookAckOut(
+            status="amount_mismatch"
+            if isinstance(exc, PaymentAmountMismatchError)
+            else "checkout_mismatch"
+        )
+    if payment.status is PaymentStatus.PENDING:
+        # The notification says something changed and the provider's record
+        # does not show it yet. 503 rolls this delivery back, record included,
+        # so the provider's retry is applied rather than called a duplicate.
+        raise PaymentNotConfirmedError(
+            order_id, claimed=str(body.get("event_type") or body.get("status")), actual="pending"
+        )
+    await processor.events.mark_processed(event, now=datetime.now(UTC), tenant_id=tenant_id)
+    await session.commit()
+    return WebhookAckOut(status="processed")
+
+
+@webhook_router.post("/tabby", response_model=WebhookAckOut)
+async def tabby_webhook(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    processor: Annotated[PaymentWebhookProcessor, Depends(get_webhook_processor)],
+    bnpl: Annotated[dict[str, BnplGateway], Depends(get_bnpl_gateways)],
+) -> WebhookAckOut:
+    """Receives a Tabby webhook (https://docs.tabby.ai/pay-in-4-custom-integration/webhooks).
+
+    The body is the payment (`id`, `status`, `amount`, `order.reference_id`,
+    `captures`, `refunds`). Tabby signs nothing: the request must carry the
+    header named by `TABBY_WEBHOOK_HEADER` with the value `TABBY_WEBHOOK_SECRET`,
+    as registered with Tabby. An authorised payment is captured here, after
+    reading it back from Tabby.
+    """
+    return await _bnpl_webhook("tabby", request, session, processor, bnpl)
+
+
+@webhook_router.post("/tamara", response_model=WebhookAckOut)
+async def tamara_webhook(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    processor: Annotated[PaymentWebhookProcessor, Depends(get_webhook_processor)],
+    bnpl: Annotated[dict[str, BnplGateway], Depends(get_bnpl_gateways)],
+) -> WebhookAckOut:
+    """Receives a Tamara webhook (https://docs.tamara.co/reference/getting-started-with-webhooks).
+
+    The body is `{order_id, order_reference_id, event_type, data}`, sent with a
+    JWT (`tamaraToken` query parameter, and `Authorization: Bearer`) signed
+    HS256 with the notification token (`TAMARA_NOTIFICATION_TOKEN`). An approved
+    order is authorised and captured here, after reading it back from Tamara.
+    """
+    return await _bnpl_webhook("tamara", request, session, processor, bnpl)

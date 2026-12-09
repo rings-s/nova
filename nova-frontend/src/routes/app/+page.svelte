@@ -177,7 +177,7 @@
 </script>
 
 <svelte:head>
-	<title>{t('Dashboard')} — NOVA</title>
+	<title>{t('Dashboard')} — Nuvyra</title>
 </svelte:head>
 
 <PageHeader

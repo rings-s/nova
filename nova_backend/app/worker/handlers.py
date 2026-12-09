@@ -19,6 +19,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.values import Money
 from app.modules.identity.dependencies import build_customer_service
 from app.modules.notification.dependencies import build_notification_service
 from app.modules.notification.domain import MessageTemplate
@@ -83,6 +84,10 @@ async def _notify(
 async def on_booking_confirmed(
     session: AsyncSession, tenant_id: UUID, payload: dict[str, Any]
 ) -> None:
+    # A multi-service visit is confirmed in one message, for its first leg
+    # (ADR-0023): one payment confirms every leg at once.
+    if payload.get("visit_position"):
+        return
     await _notify(
         session,
         tenant_id,
@@ -238,6 +243,7 @@ async def on_booking_completed(
         customer_id=booking.customer_id,
         source=str(booking.source),
         price=booking.price,
+        discount=Money(amount=booking.discount, currency=booking.price.currency),
     )
 
 
@@ -292,6 +298,104 @@ async def on_payment_captured(
     )
 
 
+# --- the salon's books (docs/16) --------------------------------------------------
+#
+# Each handler records one fact in the business's ledger. All are idempotent
+# through the journal's unique source key, and all do nothing for a business
+# whose books are not set up.
+
+
+def _uuid(value: Any) -> UUID | None:
+    return UUID(str(value)) if value else None
+
+
+def _moment(value: Any) -> datetime | None:
+    return datetime.fromisoformat(value) if isinstance(value, str) and value else None
+
+
+@subscribe("PaymentCaptured")
+async def book_online_payment(
+    session: AsyncSession, tenant_id: UUID, payload: dict[str, Any]
+) -> None:
+    """An online deposit: held by Nuvyra (1140), owed as service (2300), with its VAT."""
+    from app.modules.accounting.dependencies import build_automatic_posting_service
+
+    await build_automatic_posting_service(session, tenant_id).record_online_payment(
+        UUID(payload["payment_id"])
+    )
+
+
+@subscribe("PaymentRefunded")
+async def book_online_refund(
+    session: AsyncSession, tenant_id: UUID, payload: dict[str, Any]
+) -> None:
+    """A refund through the gateway, deduplicated by the refund's own id."""
+    from app.modules.accounting.dependencies import build_automatic_posting_service
+
+    await build_automatic_posting_service(session, tenant_id).record_online_refund(
+        payment_id=UUID(payload["payment_id"]),
+        refund_id=_uuid(payload.get("refund_id")),
+        amount=str(payload["amount"]),
+        refunded_at=_moment(payload.get("refunded_at")),
+    )
+
+
+@subscribe("PayoutSettled")
+async def book_nuvyra_payout(
+    session: AsyncSession, tenant_id: UUID, payload: dict[str, Any]
+) -> None:
+    """A day's payout into the bank, with the fee and commission it netted."""
+    from app.modules.accounting.dependencies import build_automatic_posting_service
+
+    await build_automatic_posting_service(session, tenant_id).record_payout(
+        UUID(payload["payout_id"])
+    )
+
+
+@subscribe("InvoiceIssued")
+async def book_nuvyra_invoice(
+    session: AsyncSession, tenant_id: UUID, payload: dict[str, Any]
+) -> None:
+    """Nuvyra's monthly invoice: the salon's expense and its input VAT."""
+    from app.modules.accounting.dependencies import build_automatic_posting_service
+
+    await build_automatic_posting_service(session, tenant_id).record_nuvyra_invoice(
+        UUID(payload["invoice_id"])
+    )
+
+
+@subscribe("InvoicePaid")
+async def book_nuvyra_invoice_paid(
+    session: AsyncSession, tenant_id: UUID, payload: dict[str, Any]
+) -> None:
+    from app.modules.accounting.dependencies import build_automatic_posting_service
+
+    await build_automatic_posting_service(session, tenant_id).record_nuvyra_invoice_paid(
+        UUID(payload["invoice_id"])
+    )
+
+
+@subscribe("SubscriptionCheckoutPaid")
+async def book_subscription_paid(
+    session: AsyncSession, tenant_id: UUID, payload: dict[str, Any]
+) -> None:
+    """A plan paid on Moyasar; an annual one is spread over the months it covers."""
+    from datetime import date
+
+    from app.modules.accounting.dependencies import build_automatic_posting_service
+
+    paid_at = _moment(payload.get("paid_at")) or datetime.now(UTC)
+    await build_automatic_posting_service(session, tenant_id).record_subscription_paid(
+        checkout_id=UUID(payload["checkout_id"]),
+        business_id=UUID(payload["business_id"]),
+        net=str(payload["net_amount"]),
+        vat=str(payload["vat_amount"]),
+        covers_from=date.fromisoformat(payload["covers_from"]),
+        covers_until=date.fromisoformat(payload["covers_until"]),
+        paid_at=paid_at,
+    )
+
+
 __all__ = ["EventHandler", "handlers_for", "subscribe"]
 
 
@@ -329,3 +433,42 @@ async def on_invoice_standing_changed(
     await build_catalog_service(session, tenant_id).set_billing_visibility(
         business_id, hidden=hidden
     )
+
+
+# --- account emails (identity) ------------------------------------------------
+#
+# Tenantless events: an account belongs to no tenant, so `tenant_id` is None.
+# Redelivery sends a second email, which is harmless: a second reset link is as
+# valid as the first until one of them is used.
+
+
+@subscribe("PasswordResetRequested")
+async def send_password_reset_email(
+    session: AsyncSession, tenant_id: UUID | None, payload: dict[str, Any]
+) -> None:
+    """Mints the reset link here, not in the request, so it never sits in the outbox."""
+    from app.integrations.base import IntegrationNotConfiguredError
+    from app.modules.identity.dependencies import build_auth_service
+
+    try:
+        await build_auth_service(session).send_password_reset_email(
+            UUID(payload["user_id"]), locale=str(payload.get("locale") or "en")
+        )
+    except IntegrationNotConfiguredError:
+        # Retrying cannot configure Mailtrap; drop it rather than loop forever.
+        logger.warning("password_reset_email_not_configured")
+
+
+@subscribe("PasswordChanged")
+async def send_password_changed_email(
+    session: AsyncSession, tenant_id: UUID | None, payload: dict[str, Any]
+) -> None:
+    from app.integrations.base import IntegrationNotConfiguredError
+    from app.modules.identity.dependencies import build_auth_service
+
+    try:
+        await build_auth_service(session).send_password_changed_email(
+            UUID(payload["user_id"]), locale=str(payload.get("locale") or "en")
+        )
+    except IntegrationNotConfiguredError:
+        logger.warning("password_changed_email_not_configured")

@@ -93,5 +93,5 @@ def test_arabic_text_is_made_speakable(text: str, said: str):
     assert speakable(said, locale="ar") == said, "speaking it twice changes nothing"
 
 
-def test_english_keeps_its_digits_for_unifonic_s_voice():
+def test_english_keeps_its_digits_for_telnyx_s_voice():
     assert speakable("**At 16:30** for 150 SAR 😀", locale="en") == "At 16:30 for 150 SAR"

@@ -1,9 +1,9 @@
 /**
  * call_center — nova_backend/app/modules/call_center/router.py
  *
- * Sara, the AI agent who answers the business's phone (ADR-0017). Unifonic
- * carries the calls; the dashboard only reads the call log. Lines (the
- * numbers) are connected by a NOVA administrator.
+ * Sara, the AI agent who answers the business's phone (ADR-0017). Telnyx
+ * carries the calls (ADR-0025); the dashboard only reads the call log. Lines (the
+ * numbers) are connected by a Nuvyra administrator.
  */
 import { http, tenantPath } from './client.js';
 

@@ -25,7 +25,7 @@
 </script>
 
 <PageHeader
-	eyebrow={t('NOVA administration')}
+	eyebrow={t('Nuvyra administration')}
 	title={t('Every table')}
 	subtitle={t(
 		'Browse, add, edit and delete rows in any table across every business. Secrets are hidden, and every change is recorded in the audit log.'

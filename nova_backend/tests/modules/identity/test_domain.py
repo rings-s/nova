@@ -134,11 +134,19 @@ class TestRoleAllows:
     def test_a_manager_keeps_the_menu_and_prices_current(self) -> None:
         assert role_allows(MembershipRole.MANAGER, StaffPermission.MANAGE_CATALOG)
 
-    def test_the_front_desk_reads_the_customer_book_and_nothing_else(self) -> None:
+    def test_the_front_desk_reads_the_customer_book_and_takes_payment_and_nothing_else(
+        self,
+    ) -> None:
         for permission in StaffPermission:
             assert role_allows(MembershipRole.RECEPTIONIST, permission) == (
-                permission is StaffPermission.VIEW_CUSTOMERS
+                permission in {StaffPermission.VIEW_CUSTOMERS, StaffPermission.TAKE_PAYMENTS}
             )
+
+    def test_a_manager_keeps_the_books_but_only_the_owner_closes_them(self) -> None:
+        assert role_allows(MembershipRole.MANAGER, StaffPermission.MANAGE_BOOKKEEPING)
+        assert role_allows(MembershipRole.MANAGER, StaffPermission.TAKE_PAYMENTS)
+        assert not role_allows(MembershipRole.MANAGER, StaffPermission.CLOSE_BOOKS)
+        assert role_allows(MembershipRole.OWNER, StaffPermission.CLOSE_BOOKS)
 
     def test_a_provider_holds_none(self) -> None:
         for permission in StaffPermission:

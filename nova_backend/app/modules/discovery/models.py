@@ -15,7 +15,7 @@ from app.db.mixins import TenantOwnedMixin, TimestampMixin, UUIDPKMixin
 
 
 class MarketplaceReferral(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
-    """Evidence that NOVA sent a customer to a business.
+    """Evidence that Nuvyra sent a customer to a business.
 
     This is the record ADR-0008 said had to exist before any booking could
     honestly be called `MARKETPLACE`:
@@ -27,7 +27,7 @@ class MarketplaceReferral(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
     It is a row rather than a signed token because its second job is to settle
     arguments. A commission line is money taken from a salon, and "our server
     signed something" is a weaker answer to a disputed invoice than a timestamped
-    click with the storefront it landed on. Only NOVA can mint one either way;
+    click with the storefront it landed on. Only Nuvyra can mint one either way;
     only the row can be shown afterwards.
 
     `tenant_id` is carried even though the row is created on a request with no

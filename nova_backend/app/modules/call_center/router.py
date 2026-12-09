@@ -1,19 +1,25 @@
-"""call_center · DELIVERY layer — Unifonic's webhooks, the call log, the lines.
+"""call_center · DELIVERY layer — Telnyx's call events, the call log, the lines.
 
-The webhooks are public: Unifonic sends no Authorization header. Each URL is
-signed instead (`CallCenterService`), and the tenant in the path is the one the
-signature names, so the connection is scoped to it before anything is read.
-They are the voice channel's equivalent of `POST /webhooks/moyasar`.
+The webhooks are public: Telnyx sends no Authorization header. Every event is
+checked twice before anything in it is read: Telnyx's Ed25519 signature
+(`integrations/telnyx.py`, `TELNYX_PUBLIC_KEY`) proves Telnyx sent it, and the
+signed URL (`CallCenterService`) proves which tenant and call it is for. The
+connection is scoped to that tenant before anything is read. They are the
+voice channel's equivalent of `POST /webhooks/moyasar`.
+
+Telnyx waits for every webhook's answer, and a caller's turn takes seconds of
+model time, so a call's events are answered 200 at once and handled after the
+response (`BackgroundTasks`), on a session of their own (`get_voice_sessions`).
 """
 
-import json
+import logging
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Annotated
-from urllib.parse import parse_qsl
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -21,6 +27,8 @@ from app.core.deps import get_db_session
 from app.core.exceptions import DomainError
 from app.core.throttling import write_rate_limit
 from app.db.session import set_tenant_scope
+from app.integrations.telnyx import verify_webhook
+from app.integrations.voice.telnyx import CallEvent, CallEventKind, VoiceGatewayError, VoiceReply
 from app.modules.ai_agents.exceptions import AiBusyError
 from app.modules.call_center.dependencies import (
     VoiceCallServices,
@@ -35,15 +43,29 @@ from app.modules.call_center.schemas import (
     PhoneLineOut,
     PhoneLineSetupOut,
 )
-from app.modules.call_center.service import CallCenterService, LineSetup, SaraVoice
+from app.modules.call_center.service import CallCenterService, LineSetup, SaraVoice, command_id
 from app.modules.identity.dependencies import RequirePermission, require_superuser
 from app.modules.identity.domain import StaffPermission
 
+logger = logging.getLogger(__name__)
+
 webhook_router = APIRouter(prefix="/webhooks/voice", tags=["call_center"])
+
+#: The events a call's handler acts on. Anything else is answered and dropped.
+_CALL_EVENTS = frozenset(
+    {
+        CallEventKind.ANSWERED,
+        CallEventKind.SPEECH,
+        CallEventKind.KEYS,
+        CallEventKind.KEYS_TIMED_OUT,
+        CallEventKind.SPOKEN,
+        CallEventKind.HANGUP,
+    }
+)
 
 
 def _base_url(request: Request) -> str:
-    """Where Unifonic reaches this API: configured, or the origin it just used."""
+    """Where Telnyx reaches this API: configured, or the origin it just used."""
     return get_settings().voice_public_base_url or str(request.base_url)
 
 
@@ -52,78 +74,175 @@ def _deadline() -> float:
     return time.monotonic() + get_settings().voice_turn_budget_seconds
 
 
-def _payload(raw: bytes) -> dict:
-    """A webhook body as a dict, JSON or form-encoded; anything else is empty."""
-    try:
-        value = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
-        try:
-            return dict(parse_qsl(raw.decode(), keep_blank_values=True))
-        except UnicodeDecodeError:
-            return {}
-    return value if isinstance(value, dict) else {}
+async def _verified_event(request: Request, voice: VoiceCallServices) -> CallEvent:
+    """The event, once Telnyx's signature checks out. 422 `invalid_webhook_signature`
+    otherwise, and 503 `integration_not_configured` without `TELNYX_PUBLIC_KEY`."""
+    raw = await request.body()
+    body = verify_webhook(raw, request.headers, public_key=get_settings().telnyx_public_key)
+    return voice.gateway.parse_event(body)
 
 
-@webhook_router.get("/{tenant_id}/lines/{line_token}")
-async def answer_call(
+@webhook_router.post("/{tenant_id}/lines/{line_token}")
+async def line_event(
     tenant_id: UUID,
     line_token: str,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     voice: Annotated[VoiceCallServices, Depends()],
 ) -> dict:
-    """Unifonic's inbound application: a call to one of the tenant's lines rings.
+    """The line's Call Control Application: one of the tenant's numbers rings.
 
-    Sara greets the caller and starts the call, or, at a business whose plan
-    does not include her, says the business cannot take calls. A forged or
-    revoked line URL answers 404 `phone_line_not_found`.
+    On `call.initiated` for an incoming call, the call is saved and picked up,
+    with its later events sent to the call's own signed URL. Sara speaks once
+    Telnyx reports it answered. Other events are acknowledged and ignored. A
+    forged or revoked line URL answers 404 `phone_line_not_found`; an unsigned
+    event, 422 `invalid_webhook_signature`.
     """
-    deadline = _deadline()
+    event = await _verified_event(request, voice)
     await set_tenant_scope(session, tenant_id)
     service = voice.build(session, tenant_id)
-    base_url = _base_url(request)
-    reply = await service.answer(
-        line_token, dict(request.query_params), base_url=base_url, now=datetime.now(UTC)
+    if event.kind is not CallEventKind.INITIATED or event.direction != "incoming":
+        await service.line_for(line_token)
+        return {"received": True}
+
+    inbound = await service.answer(
+        line_token, event, base_url=_base_url(request), now=datetime.now(UTC)
     )
     await session.commit()
-    spoken = await service.speak(reply, base_url=base_url, deadline=deadline)
-    return service.gateway.render(spoken)
+    if inbound is not None and event.call_control_id is not None:
+        try:
+            await service.gateway.answer(
+                event.call_control_id,
+                webhook_url=inbound.events_url,
+                command_id=command_id(inbound.call_id, event.event_id, "answer"),
+            )
+        except DomainError as exc:
+            # The caller may have hung up already. Telnyx's `call.hangup`, or
+            # the sweep, ends the call.
+            logger.warning("voice_answer_failed", extra={"code": exc.code})
+    return {"received": True}
 
 
 @webhook_router.post("/{tenant_id}/calls/{call_token}")
-async def caller_turn(
+async def call_event(
     tenant_id: UUID,
     call_token: str,
     request: Request,
+    background: BackgroundTasks,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     voice: Annotated[VoiceCallServices, Depends()],
 ) -> dict:
-    """The caller's answer: what they said, or the keys they pressed.
+    """An event on one call: answered, the caller spoke or pressed keys, Sara
+    finished speaking, or the line went dead.
 
-    The answer to this request is what Sara says next. Keys are handled here,
-    never by the model: 1 books the time Sara is holding, 2 cancels a booking
-    Sara offered to cancel, and a 4-digit code proves the caller holds the
-    customer's phone. The model runs with no transaction open: the call row is
-    committed before and updated after. A retried delivery gets the same
-    answer without running the model again. The model and Sara's voice share
-    one `VOICE_TURN_BUDGET_SECONDS`: speech that would not be ready in time is
-    left to Unifonic's voice. A forged or expired link answers 404
-    `call_not_found`.
+    Answered 200 at once and handled after the response. On the caller's turn
+    keys are handled by the service, never by the model: 1 books the time Sara
+    is holding, 2 cancels a booking Sara offered to cancel, 3 sends a booking's
+    details, and a 4-digit code proves the caller holds the customer's phone.
+    The model runs with no transaction open, and Sara's voice gets what is
+    left of `VOICE_TURN_BUDGET_SECONDS`. A forged or expired link answers 404
+    `call_not_found`; an unsigned event, 422 `invalid_webhook_signature`.
     """
     deadline = _deadline()
+    event = await _verified_event(request, voice)
     service = voice.build(session, tenant_id)
     call_id = service.call_id_from(call_token)
-    raw = await request.body()
-    base_url = _base_url(request)
-
+    # A genuine link under another tenant's path: RLS shows no call, 404.
     await set_tenant_scope(session, tenant_id)
-    plan = await service.begin_answer(
-        call_id, _payload(raw), raw, base_url=base_url, now=datetime.now(UTC)
-    )
+    await service.require_call(call_id)
     await session.commit()
+    if event.kind in _CALL_EVENTS and event.call_control_id is not None:
+        background.add_task(
+            handle_call_event,
+            voice,
+            tenant_id=tenant_id,
+            call_id=call_id,
+            event=event,
+            base_url=_base_url(request),
+            deadline=deadline,
+        )
+    return {"received": True}
+
+
+async def handle_call_event(
+    voice: VoiceCallServices,
+    *,
+    tenant_id: UUID,
+    call_id: UUID,
+    event: CallEvent,
+    base_url: str,
+    deadline: float,
+) -> None:
+    """One call event, after its webhook was answered. Never raises: a failure
+    is logged, and the caller hears nothing until their next turn."""
+    try:
+        async with voice.sessions() as session:
+            service = voice.build(session, tenant_id)
+            await _dispatch(service, session, call_id, event, base_url, deadline)
+    except Exception:
+        logger.exception(
+            "voice_event_failed", extra={"event": str(event.kind), "call_id": str(call_id)}
+        )
+
+
+async def _dispatch(
+    service: CallCenterService,
+    session: AsyncSession,
+    call_id: UUID,
+    event: CallEvent,
+    base_url: str,
+    deadline: float,
+) -> None:
+    gateway = service.gateway
+    control_id = event.call_control_id or ""
+
+    def command(action: str) -> str:
+        return command_id(call_id, event.event_id, action)
+
+    async def say(reply: VoiceReply) -> None:
+        spoken = await service.speak(reply, base_url=base_url, deadline=deadline)
+        # Logged by the gateway; the caller hung up, most likely.
+        with suppress(VoiceGatewayError):
+            await gateway.say(control_id, spoken, command_id=command("say"))
+
+    await set_tenant_scope(session, service.tenant_id)
+    if event.kind is CallEventKind.ANSWERED:
+        reply = await service.on_answered(call_id, event)
+        await session.commit()
+        if reply is None:
+            return
+        if reply.listen:
+            # Without it she still speaks, and the keypad still works.
+            with suppress(VoiceGatewayError):
+                await gateway.listen(control_id, locale=reply.locale, command_id=command("listen"))
+        await say(reply)
+        return
+
+    if event.kind is CallEventKind.HANGUP:
+        await service.on_hangup(call_id, now=datetime.now(UTC))
+        await session.commit()
+        return
+
+    if event.kind is CallEventKind.SPOKEN:
+        if event.ends_call:
+            await gateway.hangup(control_id, command_id=command("hangup"))
+        return
+
+    if event.kind is CallEventKind.KEYS_TIMED_OUT:
+        keys = await service.keys_wanted(call_id)
+        await session.commit()
+        if keys is not None:
+            await gateway.await_keys(control_id, keys=keys, command_id=command("keys"))
+        return
+
+    # The caller's turn: words or keys.
+    plan = await service.begin_answer(call_id, event, now=datetime.now(UTC))
+    await session.commit()
+    if plan.silent:
+        return
     if plan.reply is not None:
-        spoken = await service.speak(plan.reply, base_url=base_url, deadline=deadline)
-        return service.gateway.render(spoken)
+        await say(plan.reply)
+        return
 
     try:
         turn = await service.converse(plan)
@@ -131,12 +250,11 @@ async def caller_turn(
         # Busy, or the plan locked mid-call: ask again rather than drop the call.
         turn = None
 
-    await set_tenant_scope(session, tenant_id)
-    reply = await service.finish_answer(plan, turn, base_url=base_url, now=datetime.now(UTC))
+    await set_tenant_scope(session, service.tenant_id)
+    reply = await service.finish_answer(plan, turn, now=datetime.now(UTC))
     await session.commit()
     # The model has had its share of the turn; speech gets what is left.
-    spoken = await service.speak(reply, base_url=base_url, deadline=deadline)
-    return service.gateway.render(spoken)
+    await say(reply)
 
 
 @webhook_router.get(
@@ -145,7 +263,7 @@ async def caller_turn(
     responses={200: {"content": {"audio/wav": {}}}},
 )
 async def sara_audio(key: str, voice: Annotated[SaraVoice, Depends(get_sara_voice)]) -> Response:
-    """One of Sara's replies as audio, for Unifonic to play (ADR-0017).
+    """One of Sara's replies as audio, for Telnyx to play (ADR-0017, ADR-0025).
 
     The key is an HMAC of the voice and the words, so a clip cannot be found
     without the link Sara's reply carried. Clips expire after
@@ -215,7 +333,7 @@ async def list_lines(
     tenant_id: UUID,
     service: Annotated[CallCenterService, Depends(get_call_center_service)],
 ) -> list[PhoneLineOut]:
-    """The tenant's phone lines. NOVA administrators only: NOVA buys the numbers."""
+    """The tenant's phone lines. Nuvyra administrators only: Nuvyra buys the numbers."""
     return [
         PhoneLineOut.model_validate(line, from_attributes=True)
         for line in await service.list_lines()
@@ -235,11 +353,12 @@ async def create_line(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     service: Annotated[CallCenterService, Depends(get_call_center_service)],
 ) -> PhoneLineSetupOut:
-    """Connects a Unifonic number to one business, and returns the URL to give Unifonic.
+    """Connects a Telnyx number to one business, and returns the URL to give Telnyx.
 
-    NOVA administrators only. `answer_url` is the line's credential and is
-    shown once here (and again by `rotate`). 409 `phone_number_taken` when the
-    number already rings a business.
+    Nuvyra administrators only. Set `answer_url` as the webhook URL of the Call
+    Control Application the number is assigned to. It is the line's credential
+    and is shown once here (and again by `rotate`). 409 `phone_number_taken`
+    when the number already rings a business.
     """
     setup = await service.provision_line(
         business_id=payload.business_id,

@@ -181,7 +181,7 @@
 		{
 			id: 'fees',
 			title: m('Payouts & fees'),
-			lead: m('What reached your account, and what NOVA charged.'),
+			lead: m('What reached your account, and what Nuvyra charged.'),
 			kpis: [],
 			charts: ['payouts_breakdown', 'nova_charges', 'commission_by_class']
 		}
@@ -259,8 +259,11 @@
 		const range = windows.current;
 		if (!business || !allowed) return;
 		let cancelled = false;
+		// Asked exactly as the chart's own panel asks, locale included, so both
+		// share one request (`api/analytics.js` reuses identical ones).
+		const locale = i18n.locale;
 		for (const source of TREND_SOURCES) {
-			getChart(tenant, source.chart, { businessId: business, ...range })
+			getChart(tenant, source.chart, { businessId: business, ...range, locale })
 				.then((chart) => {
 					const model = chartModel(chart);
 					const columns = model?.type === 'combo' ? model.columns : model;
@@ -339,7 +342,7 @@
 	}
 </script>
 
-<svelte:head><title>{t('Analytics')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Analytics')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Business')}

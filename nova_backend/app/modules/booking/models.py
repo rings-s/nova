@@ -20,6 +20,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -39,7 +40,11 @@ class BookingRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
         Index("ix_bookings_tenant_provider_start", "tenant_id", "provider_id", "starts_at"),
         Index("ix_bookings_tenant_customer", "tenant_id", "customer_id"),
         Index("ix_bookings_tenant_location_start", "tenant_id", "location_id", "starts_at"),
+        Index("ix_bookings_tenant_visit", "tenant_id", "visit_id"),
         CheckConstraint("ends_at > starts_at", name="end_after_start"),
+        CheckConstraint(
+            "(visit_id IS NULL) = (visit_position IS NULL)", name="visit_position_with_visit"
+        ),
     )
 
     # Not ForeignKeys into catalog: booking reaches catalog through
@@ -57,7 +62,16 @@ class BookingRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
     # Price is captured at booking time. If the salon later reprices the
     # service, past bookings must keep what the customer actually agreed to.
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    #: Taken off the price at the counter, VAT included (docs/16).
+    discount_amount: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2), nullable=False, default=Decimal("0.00"), server_default="0"
+    )
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="SAR")
+    #: Several services booked back to back as one visit (ADR-0023): every leg
+    #: shares this id, and `visit_position` orders them from 0. Null for a
+    #: booking of one service.
+    visit_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    visit_position: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
     status: Mapped[BookingStatus] = mapped_column(
         EnumValue(BookingStatus, length=32),

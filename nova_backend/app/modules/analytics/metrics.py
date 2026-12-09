@@ -108,7 +108,7 @@ def _between(series: pd.Series, window: ReportWindow) -> pd.Series:
 
 
 def primary_currency(currencies: Iterable[str], *, default: str = "SAR") -> str:
-    """The currency most rows are in. NOVA is SAR-only, so this is nearly always SAR."""
+    """The currency most rows are in. Nuvyra is SAR-only, so this is nearly always SAR."""
     counts = pd.Series(list(currencies), dtype="object").value_counts()
     return str(counts.index[0]) if not counts.empty else default
 

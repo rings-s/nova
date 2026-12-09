@@ -41,8 +41,10 @@
 	{#if pwaAssetsHead.themeColor}
 		<meta name="theme-color" content={pwaAssetsHead.themeColor.content} />
 	{/if}
+	<!-- Named attributes, never a spread: Svelte adds inline onload/onerror
+	     handlers to a <link> with spread attributes, which the CSP blocks. -->
 	{#each appIcons as link (link.href)}
-		<link {...link} />
+		<link rel={link.rel} href={link.href} sizes={link.sizes} type={link.type} media={link.media} />
 	{/each}
 </svelte:head>
 

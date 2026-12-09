@@ -82,7 +82,7 @@ def create_app() -> FastAPI:
     # Off outside local and test unless API_DOCS_ENABLED says otherwise.
     docs = settings.serve_api_docs
     app = FastAPI(
-        title="NOVA API",
+        title="Nuvyra API",
         version="0.1.0",
         description=API_DESCRIPTION,
         lifespan=lifespan,

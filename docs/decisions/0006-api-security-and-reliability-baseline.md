@@ -40,7 +40,7 @@ And five more:
 
 A `Principal` (subject, kind, tenant memberships, roles) is resolved from an HS256 bearer token
 verified against `settings.secret_key`. Implemented on the standard library rather than adding a
-dependency, and deliberately **verify-only** — NOVA does not mint production tokens here.
+dependency, and deliberately **verify-only** — Nuvyra does not mint production tokens here.
 
 - Signature comparison is constant-time.
 - The algorithm is pinned to HS256; the token's own `alg` header is never trusted (this is how

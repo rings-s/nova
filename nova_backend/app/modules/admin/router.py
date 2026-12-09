@@ -47,8 +47,8 @@ def _parse_filters(raw: list[str]) -> dict[str, str]:
 
 @router.get("", response_model=list[TableOut])
 async def admin_list_tables(service: Annotated[AdminService, Depends(get_admin_service)]) -> object:
-    """Every table in NOVA, grouped by the module that owns it, with an
-    estimated row count. NOVA administrators only."""
+    """Every table in Nuvyra, grouped by the module that owns it, with an
+    estimated row count. Nuvyra administrators only."""
     return await service.list_tables()
 
 
@@ -58,7 +58,7 @@ async def admin_describe_table(
 ) -> TableDetailOut:
     """A table's columns (which are masked, searchable and filterable, and
     where each foreign key points), the tables that point at it, and the
-    actions its rows offer. NOVA administrators only."""
+    actions its rows offer. Nuvyra administrators only."""
     return TableDetailOut.of(service.describe(table))
 
 
@@ -76,7 +76,7 @@ async def admin_list_rows(
     session: Annotated[AsyncSession, Depends(get_admin_session)],
     service: Annotated[AdminService, Depends(get_admin_service)],
 ) -> RowsPageOut:
-    """One page of a table's rows, across every tenant. NOVA administrators only.
+    """One page of a table's rows, across every tenant. Nuvyra administrators only.
 
     `q` searches every unmasked text column (and, given an id, every id column);
     each `filter=column:value` matches one column exactly. Secrets are masked.
@@ -105,7 +105,7 @@ async def admin_get_row(
     session: Annotated[AsyncSession, Depends(get_admin_session)],
     service: Annotated[AdminService, Depends(get_admin_service)],
 ) -> RowOut:
-    """One row, with the actions it offers. Secrets are masked. NOVA
+    """One row, with the actions it offers. Secrets are masked. Nuvyra
     administrators only; the read is recorded in the audit log."""
     row = await service.get_row(principal, table, row_id)
     await session.commit()
@@ -129,7 +129,7 @@ async def admin_run_action(
 ) -> RowOut:
     """Runs one of the row's curated actions (deactivate an account, hide a
     listing, cancel a booking…) through the module that owns it, scoped to the
-    row's tenant. NOVA administrators only; recorded in the audit log.
+    row's tenant. Nuvyra administrators only; recorded in the audit log.
 
     Prefer an action over a direct edit where one exists: it runs the module's
     rules and events. An action the table doesn't list is a 404."""
@@ -152,7 +152,7 @@ async def admin_create_row(
     service: Annotated[AdminService, Depends(get_admin_service)],
 ) -> RowOut:
     """Adds a row to any table but the audit log, as given. A column left out
-    takes its default. NOVA administrators only; recorded in the audit log.
+    takes its default. Nuvyra administrators only; recorded in the audit log.
 
     A direct edit: only the database's constraints apply, no module's rules,
     and no event is published."""
@@ -175,7 +175,7 @@ async def admin_update_row(
     service: Annotated[AdminService, Depends(get_admin_service)],
 ) -> RowOut:
     """Changes the given columns of any row but the audit log's. The primary
-    key and `tenant_id` stay as they are. NOVA administrators only; recorded in
+    key and `tenant_id` stay as they are. Nuvyra administrators only; recorded in
     the audit log with the values before and after.
 
     A direct edit: only the database's constraints apply, no module's rules,
@@ -198,7 +198,7 @@ async def admin_delete_row(
     service: Annotated[AdminService, Depends(get_admin_service)],
 ) -> Response:
     """Deletes any row but the audit log's. Refused with 409 while other rows
-    still point at it (unless their foreign key cascades). NOVA administrators
+    still point at it (unless their foreign key cascades). Nuvyra administrators
     only; the audit log keeps what was deleted, masked."""
     await service.delete_row(principal, table, row_id)
     await session.commit()

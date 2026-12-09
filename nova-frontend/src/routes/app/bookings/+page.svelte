@@ -35,6 +35,10 @@
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import BookingCard from '$lib/components/booking/BookingCard.svelte';
+	import CheckoutModal from '$lib/components/accounting/CheckoutModal.svelte';
+	import { accessStore } from '$lib/stores/access.svelte.js';
+	import { accountingStore } from '$lib/stores/accounting.svelte.js';
+	import { getBooking } from '$lib/api/booking.js';
 	import SlotPicker from '$lib/components/booking/SlotPicker.svelte';
 
 	let tenantId = $derived(/** @type {string} */ (tenantStore.activeTenantId));
@@ -144,6 +148,26 @@
 
 	let actingId = $state(/** @type {string|null} */ (null));
 
+	// --- Checkout (docs/16): when the business keeps its books here --------------
+
+	let canCheckout = $derived(accessStore.can('take_payments') && accountingStore.setUp);
+	let checkoutTarget = $state(/** @type {import('$lib/api/booking.js').Booking|null} */ (null));
+
+	$effect(() => {
+		if (tenantId && businessId && accessStore.can('take_payments')) {
+			accountingStore.load(tenantId, businessId).catch(() => {});
+		}
+	});
+
+	/** @param {string} bookingId */
+	async function afterCheckout(bookingId) {
+		try {
+			applyUpdate(await getBooking(tenantId, bookingId));
+		} catch {
+			// The receipt is already shown; the day sheet catches up on reload.
+		}
+	}
+
 	/** @param {import('$lib/api/booking.js').Booking} booking @param {() => Promise<import('$lib/api/booking.js').Booking>} action */
 	async function runAction(booking, action) {
 		actingId = booking.id;
@@ -196,7 +220,7 @@
 	});
 </script>
 
-<svelte:head><title>{t('Bookings')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Bookings')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Operate')}
@@ -310,13 +334,24 @@
 								{t('Start service')}
 							</Button>
 						{/if}
+						{#if canCheckout && ['checked_in', 'in_service'].includes(booking.status)}
+							<Button size="sm" onclick={() => (checkoutTarget = booking)}>
+								{t('Check out')}
+							</Button>
+						{/if}
 						{#if booking.status === 'in_service'}
 							<Button
 								size="sm"
+								variant={canCheckout ? 'outline' : 'primary'}
 								loading={actingId === booking.id}
 								onclick={() => runAction(booking, () => completeBooking(tenantId, booking.id))}
 							>
 								{t('Complete')}
+							</Button>
+						{/if}
+						{#if canCheckout && booking.status === 'completed'}
+							<Button size="sm" variant="outline" onclick={() => (checkoutTarget = booking)}>
+								{t('Payment and receipt')}
 							</Button>
 						{/if}
 						{#if ['draft', 'pending_payment', 'confirmed'].includes(booking.status)}
@@ -339,6 +374,12 @@
 		</div>
 	{/if}
 {/if}
+
+<CheckoutModal
+	booking={checkoutTarget}
+	onclose={() => (checkoutTarget = null)}
+	ondone={afterCheckout}
+/>
 
 <Modal
 	open={rescheduleTarget !== null}

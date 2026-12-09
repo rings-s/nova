@@ -20,6 +20,7 @@ from app.modules.payment.domain import (
     PaymentFact,
     PaymentStatus,
     Refund,
+    SettledRefund,
 )
 from app.modules.payment.models import PaymentRecord, RefundRecord, WebhookEventRecord
 
@@ -208,28 +209,31 @@ class SettlementRepository:
     async def list_captured_between(
         self, *, start: datetime, end: datetime, limit: int | None = None
     ) -> list[CapturedPayment]:
-        """Prepayments captured in `[start, end)`.
+        """Prepayments captured in `[start, end)`, gross.
 
-        `amount - refunded_amount` rather than `amount`: money refunded before
-        the payout ran was never NOVA's to pass on, and paying it out would
-        make the salon's ledger disagree with the gateway's.
+        Gross `amount`, not `amount - refunded_amount`: the figure for a day
+        must not change after the day is over. Refunds are settled on the day
+        they are made instead (`list_refunds_between`), which is also what
+        lets a refund after payout be clawed back.
 
-        Only `SETTLED_STATUSES` — the module's own definition of "money has
+        Payments still in `SETTLED_STATUSES` or already fully `REFUNDED` both
+        count: the money was captured on that day either way.
+
+        Only captured money — the module's own definition of "money has
         actually moved to us". An authorized-but-uncaptured payment has not.
 
         Unbounded unless `limit` is given: this feeds the payout, and a cap
         would silently leave captured money out of it.
         """
-        collected = (PaymentRecord.amount - PaymentRecord.refunded_amount).label("collected")
         stmt = (
             select(
                 PaymentRecord.tenant_id,
                 PaymentRecord.booking_id,
-                collected,
+                PaymentRecord.amount,
                 PaymentRecord.currency,
             )
             .where(
-                PaymentRecord.status.in_(tuple(SETTLED_STATUSES)),
+                PaymentRecord.status.in_((*SETTLED_STATUSES, PaymentStatus.REFUNDED)),
                 PaymentRecord.booking_id.is_not(None),
                 PaymentRecord.captured_at.is_not(None),
                 PaymentRecord.captured_at >= start,
@@ -240,6 +244,34 @@ class SettlementRepository:
         )
         rows = (await self.session.execute(stmt)).all()
         return [CapturedPayment(row[0], row[1], row[2], row[3]) for row in rows]
+
+    async def list_refunds_between(
+        self, *, start: datetime, end: datetime, limit: int | None = None
+    ) -> list[SettledRefund]:
+        """Refunds made in `[start, end)` on payments that were captured.
+
+        Unbounded unless `limit` is given, for the same reason as captures.
+        """
+        stmt = (
+            select(
+                RefundRecord.tenant_id,
+                RefundRecord.id,
+                PaymentRecord.booking_id,
+                RefundRecord.amount,
+                RefundRecord.currency,
+            )
+            .join(PaymentRecord, PaymentRecord.id == RefundRecord.payment_id)
+            .where(
+                PaymentRecord.booking_id.is_not(None),
+                PaymentRecord.captured_at.is_not(None),
+                RefundRecord.created_at >= start,
+                RefundRecord.created_at < end,
+            )
+            .order_by(RefundRecord.created_at)
+            .limit(limit)
+        )
+        rows = (await self.session.execute(stmt)).all()
+        return [SettledRefund(row[0], row[1], row[2], row[3], row[4]) for row in rows]
 
 
 class WebhookEventRepository(BaseRepository[WebhookEventRecord]):
@@ -315,6 +347,7 @@ __all__ = [
     "CapturedPayment",
     "PaymentRepository",
     "PaymentStatus",
+    "SettledRefund",
     "SettlementRepository",
     "WebhookEventRepository",
 ]

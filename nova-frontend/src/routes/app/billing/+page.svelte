@@ -1,7 +1,7 @@
 <script>
 	import { t, tp, m } from '$lib/i18n/index.svelte.js';
 	/**
-	 * What this business pays NOVA and what NOVA pays it: the plan (with the
+	 * What this business pays Nuvyra and what Nuvyra pays it: the plan (with the
 	 * room it has left), the money that is due or on its way, the plans to
 	 * move to, invoices and payouts.
 	 *
@@ -57,7 +57,7 @@
 	let tenantId = $derived(/** @type {string} */ (tenantStore.activeTenantId));
 	let businessId = $derived(businessStore.activeBusinessId);
 	let allowed = $derived(accessStore.can('view_financials'));
-	// Managers read billing; only the owner decides what the business pays NOVA.
+	// Managers read billing; only the owner decides what the business pays Nuvyra.
 	let canManagePlan = $derived(accessStore.can('manage_subscription'));
 
 	let loading = $state(true);
@@ -203,7 +203,7 @@
 	let paying = $state(false);
 
 	/**
-	 * Opens NOVA's checkout page for the plan waiting on payment, which pays it
+	 * Opens Nuvyra's checkout page for the plan waiting on payment, which pays it
 	 * in Moyasar's form (or on Moyasar's page without a publishable key). Moyasar
 	 * sends the owner back here with `?checkout=<id>`, handled below.
 	 */
@@ -277,12 +277,12 @@
 	const money = (amount) => formatMoney(amount, currency);
 </script>
 
-<svelte:head><title>{t('Billing')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Billing')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Business')}
 	title={t('Billing')}
-	subtitle={t('Your plan, what you owe NOVA, and what NOVA pays out to you.')}
+	subtitle={t('Your plan, what you owe Nuvyra, and what Nuvyra pays out to you.')}
 />
 
 {#snippet planActions()}
@@ -371,7 +371,7 @@
 	{/if}
 	{#if subscription?.cancel_at_period_end && subscription.status !== 'cancelled'}
 		<Alert tone="warning" class="mb-4">
-			{t('{plan} ends on {date}. To keep it, contact NOVA support before then.', {
+			{t('{plan} ends on {date}. To keep it, contact Nuvyra support before then.', {
 				plan: planName(subscription.tier),
 				date: formatDay(lastDayOf(subscription.current_period_end))
 			})}
@@ -413,7 +413,7 @@
 				aria-labelledby="due-heading"
 			>
 				<div class="flex items-center justify-between">
-					<h2 id="due-heading" class="text-sm font-medium text-fg-muted">{t('Due to NOVA')}</h2>
+					<h2 id="due-heading" class="text-sm font-medium text-fg-muted">{t('Due to Nuvyra')}</h2>
 					<Icon name="receipt" class="size-4 text-fg-subtle" />
 				</div>
 				<p class="mt-2 text-3xl font-semibold tracking-tight text-fg">{money(amountDue)}</p>
@@ -841,7 +841,7 @@
 					)}
 				{:else if !subscription}
 					{t(
-						'Your 7-day free trial starts now, with 10 AI messages. Pay any time before it ends to keep using NOVA.'
+						'Your 7-day free trial starts now, with 10 AI messages. Pay any time before it ends to keep using Nuvyra.'
 					)}
 				{:else}
 					{t(
@@ -873,7 +873,7 @@
 	{#if subscription}
 		<p class="text-sm text-fg-secondary">
 			{t(
-				"{plan} stays active until {date}, the end of the period you've paid for. After that, its paid features stop. To change your mind later, you'll need to contact NOVA support.",
+				"{plan} stays active until {date}, the end of the period you've paid for. After that, its paid features stop. To change your mind later, you'll need to contact Nuvyra support.",
 				{
 					plan: planName(subscription.tier),
 					date: formatDay(lastDayOf(subscription.current_period_end))

@@ -1,7 +1,7 @@
 ---
 title: Pydantic Schemas and API Contracts
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: api
 status: design
 tags: [pydantic, api, schemas, fastapi]
@@ -530,7 +530,7 @@ Rules:
 > - Discovery cards carry `cover_url`; the storefront carries `photos`, cover first.
 >
 > The rules above still hold in spirit: PostgreSQL stores metadata only, and one tenant cannot
-> reach another's photos (RLS, and storage keys NOVA generates itself).
+> reach another's photos (RLS, and storage keys Nuvyra generates itself).
 
 ## 10. AI Chat Schemas
 

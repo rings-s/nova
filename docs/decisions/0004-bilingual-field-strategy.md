@@ -2,7 +2,7 @@
 
 ## Context
 
-NOVA requires Arabic and English support. Tenant/branch names need both languages, and future
+Nuvyra requires Arabic and English support. Tenant/branch names need both languages, and future
 modules (services, categories) will likely need the same bilingual pattern.
 
 ## Decision

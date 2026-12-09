@@ -22,7 +22,9 @@ import { http } from './client.js';
  * @property {string} id
  * @property {string} email
  * @property {string} full_name
- * @property {boolean} [is_superuser] A NOVA administrator; only `me` says so.
+ * @property {boolean} [is_superuser] A Nuvyra administrator; only `me` says so.
+ * @property {boolean} [totp_enabled] Two-factor sign-in is on; only `me` says so.
+ * @property {boolean} [mfa_required] It must be on before any business page works.
  */
 
 /**
@@ -39,8 +41,15 @@ export function register({ email, password, fullName, phone = null }) {
 }
 
 /**
+ * @typedef {Object} MfaRequired
+ * @property {true} mfa_required
+ * @property {string} mfa_token Trade it with a code at `loginWithTotp` within `expires_in` seconds.
+ * @property {number} expires_in
+ */
+
+/**
  * @param {{ email: string, password: string }} params
- * @returns {Promise<TokenPair>}
+ * @returns {Promise<TokenPair | MfaRequired>} A challenge when the account has two-factor sign-in.
  */
 export function login({ email, password }) {
 	return http.post('/auth/login', { email, password, refresh_cookie: true }, { skipAuth: true });
@@ -76,10 +85,80 @@ export function confirmPhoneVerification(token) {
 }
 
 /**
- * The signed-in account, and whether it is a NOVA administrator. That flag only
+ * The signed-in account, and whether it is a Nuvyra administrator. That flag only
  * decides which pages to show; every admin route checks it for itself.
  * @returns {Promise<RegisteredUser>}
  */
 export function me() {
 	return http.get('/auth/me');
+}
+
+/**
+ * Emails a password reset link to `email`, if it has an account. The answer is
+ * the same either way, so it says nothing about which addresses have one.
+ * @param {{ email: string, locale: string }} params `locale` picks the email's language.
+ */
+export function forgotPassword({ email, locale }) {
+	return http.post('/auth/password/forgot', { email, locale }, { skipAuth: true });
+}
+
+/**
+ * Sets a new password with the token from the emailed link. Signs the account
+ * out everywhere; sign in again afterwards.
+ * @param {{ token: string, password: string, locale: string }} params
+ */
+export function resetPassword({ token, password, locale }) {
+	return http.post('/auth/password/reset', { token, password, locale }, { skipAuth: true });
+}
+
+/**
+ * The second step of a two-factor sign-in.
+ * @param {{ mfaToken: string, code?: string|null, recoveryCode?: string|null }} params
+ * @returns {Promise<TokenPair>}
+ */
+export function loginWithTotp({ mfaToken, code = null, recoveryCode = null }) {
+	return http.post(
+		'/auth/login/totp',
+		{ mfa_token: mfaToken, code, recovery_code: recoveryCode, refresh_cookie: true },
+		{ skipAuth: true }
+	);
+}
+
+/**
+ * @typedef {Object} TotpStatus
+ * @property {boolean} enabled
+ * @property {number} recovery_codes_left
+ * @property {boolean} required This account must have it on to manage a business.
+ */
+
+/** @returns {Promise<TotpStatus>} */
+export function totpStatus() {
+	return http.get('/auth/totp');
+}
+
+/** @returns {Promise<{ secret: string, otpauth_uri: string }>} A new secret; nothing changes until `enableTotp`. */
+export function setupTotp() {
+	return http.post('/auth/totp/setup');
+}
+
+/**
+ * Turns it on. Every earlier token is revoked; the answer carries new ones.
+ * @param {string} code
+ * @returns {Promise<{ recovery_codes: string[], tokens: TokenPair }>}
+ */
+export function enableTotp(code) {
+	return http.post('/auth/totp/enable', { code, refresh_cookie: true });
+}
+
+/** @param {{ password: string, code?: string|null, recoveryCode?: string|null }} params */
+export function disableTotp({ password, code = null, recoveryCode = null }) {
+	return http.post('/auth/totp/disable', { password, code, recovery_code: recoveryCode });
+}
+
+/**
+ * @param {string} code
+ * @returns {Promise<{ recovery_codes: string[] }>}
+ */
+export function regenerateRecoveryCodes(code) {
+	return http.post('/auth/totp/recovery-codes', { code, refresh_cookie: false });
 }

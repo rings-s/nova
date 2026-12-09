@@ -12,7 +12,7 @@ The roster (docs/13 section 2, `agents.py`):
 
     concierge_agent          customers   routes a message
     receptionist_agent       customers   a booking and its QR ticket, or a queue place
-    marketplace_agent        customers   finds a business anywhere on NOVA and books
+    marketplace_agent        customers   finds a business anywhere on Nuvyra and books
                                          there (`/discovery/ai`, no tenant yet)
     customer_service_agent   customers   the caller's own booking or payment
     accountant_agent         staff       earned, collected, paid out, charged
@@ -68,7 +68,7 @@ Guardrails are CODE, not prompt text (docs/10 section 11, docs/13 section 5):
     rate limit          router dependency           — 429 with ErrorResponse
 
 Fallback (docs/10 section 12) is the reason PydanticAI is an optional runtime
-extra: every flow in NOVA must remain fully usable with the inference engine
+extra: every flow in Nuvyra must remain fully usable with the inference engine
 offline. `runtime.py` degrades to a static reply with
 `requires_human_handoff=True` when the library is absent, the model is
 unreachable, a turn times out, or a reply stays ungrounded. The analytics

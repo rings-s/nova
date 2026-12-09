@@ -35,20 +35,30 @@ A turn, in order (docs/13 sections 3 and 5):
                                  promised
 """
 
+import asyncio
+import json
 import logging
 import re
 import time
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from app.core import metrics
+from app.core.config import get_settings
 from app.core.exceptions import ValidationDomainError
 from app.core.security import AuthorizationError, Principal, PrincipalKind
+from app.modules.accounting.commission_service import CommissionService
+from app.modules.accounting.expense_service import ExpenseService
+from app.modules.accounting.report_service import ReportService
+from app.modules.accounting.sales_service import SalesService
+from app.modules.accounting.service import AccountingService
+from app.modules.accounting.vat_service import VatService
 from app.modules.ai_agents.agents import (
     AGENTS,
     AgentSpec,
@@ -56,6 +66,7 @@ from app.modules.ai_agents.agents import (
     Audience,
     resolve_agent,
 )
+from app.modules.ai_agents.chart_choice import asked_chart
 from app.modules.ai_agents.concurrency import InferenceGate
 from app.modules.ai_agents.exceptions import AiBusyError, AiMemoryUnavailableError
 from app.modules.ai_agents.guardrails import (
@@ -69,8 +80,11 @@ from app.modules.ai_agents.guardrails import (
     grounded_values_in,
     redact_pii,
     sanitize_untrusted_text,
+    terms_in,
 )
 from app.modules.ai_agents.history import ConversationKey, ConversationStore
+from app.modules.ai_agents.panels import Panel, build_panels
+from app.modules.ai_agents.periods import asked_day, asked_period, periods_note
 from app.modules.ai_agents.runtime import InferenceEngine, InferenceResult, fallback_result
 from app.modules.ai_agents.tools import (
     AgentToolkit,
@@ -78,6 +92,7 @@ from app.modules.ai_agents.tools import (
     HeldSlot,
     PendingCancellation,
     QueuePlace,
+    ToolSource,
     decode_offers,
     encode_offers,
 )
@@ -88,12 +103,18 @@ from app.modules.booking.service import BookingService
 from app.modules.catalog.service import CatalogService
 from app.modules.discovery.service import DiscoveryService
 from app.modules.identity.service import MembershipService
+from app.modules.knowledge.service import KnowledgeService
 from app.modules.payment.service import PaymentService
 from app.modules.queue.service import QueueService
 from app.modules.support.domain import FollowUpReason
 from app.modules.support.service import SupportService
 
 logger = logging.getLogger(__name__)
+
+#: Preloaded reads that take a period, and the one that takes a day: what
+#: `_preload` points at the dates a question names.
+_PERIOD_TOOLS = frozenset({"get_financial_summary", "get_overview"})
+_DAY_TOOLS = frozenset({"get_day_schedule"})
 
 
 @dataclass(frozen=True)
@@ -110,6 +131,15 @@ class TenantServices:
     memberships: MembershipService
     #: Not a tool's either: a customer's handoff opens a follow-up after the turn.
     support: SupportService
+    #: Free text by vector search (ADR-0020): the FAQ, descriptions, reviews.
+    knowledge: KnowledgeService
+    #: The salon's own books (docs/16), read by the accountant only.
+    books: AccountingService
+    ledger: ReportService
+    sales: SalesService
+    expenses: ExpenseService
+    vat: VatService
+    provider_commissions: CommissionService
 
 
 class ServiceScope(Protocol):
@@ -147,6 +177,8 @@ class TurnArtifacts:
     charts: dict[str, ChartReport] = field(default_factory=dict)
     proposed_actions: dict[str, ProposedAction] = field(default_factory=dict)
     grounded_values: set[Decimal] = field(default_factory=set)
+    #: The words the records, the tools and the instructions put on the table.
+    grounded_terms: set[str] = field(default_factory=set)
     metrics_used: set[str] = field(default_factory=set)
     booking_ids: list[UUID] = field(default_factory=list)
     #: What the client needs to act on a write: a hold's token, a queue place.
@@ -165,6 +197,15 @@ class TurnArtifacts:
     handoff_reason: str | None = None
     #: `verify_caller` asked for a code to be sent; the call center sends it.
     verification_requested: bool = False
+    #: Metrics the pre-loaded reads (`AgentSpec.preload`) relied on. They were
+    #: read before any attempt, so every attempt may cite them.
+    preloaded_metrics: set[str] = field(default_factory=set)
+    #: Every read that returned data this turn, preloaded or called, in order:
+    #: the answer's sources, shown to the person with the dates they cover.
+    sources: list[ToolSource] = field(default_factory=list)
+    #: Each read tool's latest result this turn, in the order read: what a
+    #: staff answer's panels are built from (`panels.py`). Never the model's.
+    reads: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def begin_attempt(self) -> None:
         """Clears what one model attempt presented, before the next begins.
@@ -177,6 +218,7 @@ class TurnArtifacts:
         self.charts.clear()
         self.proposed_actions.clear()
         self.metrics_used.clear()
+        self.metrics_used |= self.preloaded_metrics
         self.pending_cancellations.clear()
 
     def nothing_committed(self) -> bool:
@@ -244,6 +286,10 @@ class ChatTurn:
     #: A follow-up was opened in the business's inbox: a person will get back
     #: to the customer. False for a handoff no one was told about.
     follow_up_opened: bool = False
+    #: The records this answer was given: each read, and the dates it covers.
+    sources: list[ToolSource] = field(default_factory=list)
+    #: What the staff agent's reads showed, as cards (`panels.py`).
+    panels: list[Panel] = field(default_factory=list)
 
 
 class AiChatService:
@@ -321,6 +367,8 @@ class AiChatService:
             raise ValidationDomainError(f"'{spec.name}' works on one business: send business_id.")
         context_business = spec.needs_business or (spec.accepts_business and business_id)
         facts: BusinessFacts | None = None
+        #: The business's own timezone, for the named periods a staff agent is given.
+        business_timezone = get_settings().default_timezone
         if self.services is None and spec.required_permission is not None:
             # No scope to read this tenant's membership through: refuse rather
             # than skip the check and answer an owner agent's question.
@@ -343,6 +391,10 @@ class AiChatService:
                     # it (402 `trial_ai_limit_reached` once it is spent), or any
                     # customer could use it up from the storefront.
                     await services.billing.require_ai(business_id, spends_trial=_spends_trial(spec))
+                    if spec.needs_business:
+                        branches = await services.catalog.list_locations(business_id)
+                        if branches:
+                            business_timezone = branches[0].timezone
                     if spec.audience is Audience.CUSTOMER:
                         # What the storefront's assistant can say without a tool.
                         facts = await business_facts(services, business_id, locale)
@@ -372,12 +424,31 @@ class AiChatService:
             services_for=self.services_for if spec.marketplace else None,
         )
         artifacts = deps.artifacts
+        if facts is not None:
+            # The business's records, read above: the source of a fact-only answer.
+            artifacts.sources.append(ToolSource(tool="business_facts"))
         instructions = self._instructions(spec, locale=locale, voice=voice)
         if facts is not None:
             instructions = f"{instructions}\n\n{facts.text}"
         toolkit = AgentToolkit(
             deps, spec=spec, tool_timeout_seconds=self.engine.tool_timeout_seconds
         )
+        local_today = datetime.now(ZoneInfo(business_timezone)).date()
+        if spec.preload and not voice and self.engine.available:
+            # Read now what nearly every question to this agent needs, so the
+            # model answers in one call rather than calling the tool first:
+            # each model call is tens of seconds on a CPU. For the period or
+            # day the question names, when it names one: otherwise a small
+            # model answers "last month" from the 30 days it was handed.
+            preloaded = await self._preload(
+                spec,
+                toolkit,
+                period=asked_period(message, local_today) if spec.needs_business else None,
+                day=asked_day(message, local_today) if spec.needs_business else None,
+            )
+            if preloaded:
+                instructions = f"{instructions}\n\n{preloaded}"
+            artifacts.preloaded_metrics = set(artifacts.metrics_used)
 
         conversation = ConversationKey(
             tenant_id=self.tenant_id,
@@ -399,13 +470,18 @@ class AiChatService:
                 f"{instructions}\n\n"
                 f"{self._offers_note(deps.offers, deps.confirmed_hold_token, voice=voice)}"
             )
+        # Nuvyra's own instructions are facts too: a reply may repeat a number they
+        # state. Read once they are whole, so the open offers' times count.
+        artifacts.grounded_values |= grounded_values_in(instructions)
+        artifacts.grounded_terms |= terms_in(instructions)
+        if spec.needs_business:
+            # After the scan: a period's dates ground nothing by themselves. A
+            # figure for one is grounded by the tool result that read it.
+            instructions = f"{instructions}\n\n{periods_note(local_today)}"
         if not voice:
             # Last, where a small model weighs it most. A call keeps its own
             # rule: Sara answers a caller who speaks English in English.
             instructions = f"{instructions}\n\n{_LANGUAGE_RULES[app_locale(locale)]}"
-        # NOVA's own instructions are facts too: a reply may repeat a number they
-        # state. Read once they are whole, so the open offers' times count.
-        artifacts.grounded_values |= grounded_values_in(instructions)
 
         gate = self.gate_factory() if self.gate_factory is not None else None
         started = time.perf_counter()
@@ -425,6 +501,7 @@ class AiChatService:
                     prefer_reasoning_model=spec.prefer_reasoning_model,
                     output_type=spec.output_type,
                     grounded=spec.grounded_numbers,
+                    grounded_terms=spec.grounded_terms,
                     history=earlier_turns,
                     before_attempt=artifacts.begin_attempt,
                     retry_is_safe=artifacts.nothing_committed,
@@ -434,6 +511,13 @@ class AiChatService:
         except AiBusyError:
             metrics.record_ai_turn(
                 agent=spec.name, outcome="busy", seconds=time.perf_counter() - started
+            )
+            raise
+        except asyncio.CancelledError:
+            # The client left (`core/disconnect.py`): the slot is released on the
+            # way out, and nothing is remembered or counted for a reply nobody read.
+            metrics.record_ai_turn(
+                agent=spec.name, outcome="abandoned", seconds=time.perf_counter() - started
             )
             raise
         if self.history and result.new_turn is not None:
@@ -450,17 +534,22 @@ class AiChatService:
         if reply != result.reply:
             result = replace(result, reply=reply)
 
-        if artifacts.handoff_reason is not None and not result.requires_human_handoff:
+        escalated = artifacts.handoff_reason is not None
+        if escalated and not result.requires_human_handoff:
             result = replace(result, requires_human_handoff=True)
-        elif says_nothing and not (artifacts.held_slots or artifacts.tickets):
+        if says_nothing and not (artifacts.held_slots or artifacts.tickets):
             # The model gave the question back, or nothing at all. Say what the
-            # assistant can do rather than show the customer their own words.
+            # assistant can do rather than show the customer their own words,
+            # even when it also escalated: live, qwen3-1.7b escalated an
+            # injection and replied with the customer's message, word for word.
             logger.info("ai_reply_said_nothing", extra={"agent": spec.name})
             result = replace(
                 result,
                 reply=_unanswered_reply(locale, facts.branches if facts else (), voice=voice),
-                requires_human_handoff=False,
+                requires_human_handoff=escalated,
             )
+        elif escalated:
+            pass
         elif artifacts.booking_failures and not artifacts.tickets:
             # A booking was attempted and refused, and nothing was booked. The
             # model's own text is not trusted here: live, qwen3-1.7b told a
@@ -499,6 +588,16 @@ class AiChatService:
                 requires_human_handoff=False,
             )
 
+        if (
+            spec.auto_chart is not None
+            and not voice
+            and not artifacts.charts
+            and result.new_turn is not None
+            and not result.degraded
+            and not result.requires_human_handoff
+        ):
+            await self._draw_asked_chart(spec, toolkit, message, local_today)
+
         follow_up_opened = False
         if result.requires_human_handoff and self._owes_follow_up(
             spec, principal, self_service=self_service, voice=voice
@@ -524,6 +623,15 @@ class AiChatService:
             metrics_used=[
                 metric for metric in result.metrics_used if metric in artifacts.metrics_used
             ],
+            sources=list(artifacts.sources),
+            # Staff only, and not for a failed answer: its reads may not be what
+            # was asked. A customer's agents keep to their own cards (holds, tickets).
+            panels=build_panels(artifacts.reads, message)
+            if spec.audience is Audience.STAFF
+            and not voice
+            and not result.degraded
+            and not result.requires_human_handoff
+            else [],
             related_booking_id=artifacts.booking_ids[-1] if artifacts.booking_ids else None,
             held_slots=list(artifacts.held_slots),
             queue_places=list(artifacts.queue_places),
@@ -559,6 +667,80 @@ class AiChatService:
             },
         )
         return turn
+
+    @staticmethod
+    async def _draw_asked_chart(
+        spec: AgentSpec, toolkit: AgentToolkit, message: str, today: date
+    ) -> None:
+        """Draws the chart the question names (`chart_choice`), else the agent's
+        `auto_chart`, through `render_chart` like the model would. A model that
+        answered in words only, offering a chart, still leaves one on screen.
+        For the period the question names; otherwise the chart's own default.
+        A failure costs only the chart: the answer stands without it."""
+        chart_id = asked_chart(message, spec.charts) or spec.auto_chart
+        if chart_id is None or chart_id not in spec.charts:
+            return
+        kwargs: dict[str, Any] = {}
+        period = asked_period(message, today)
+        if period is not None:
+            kwargs = {"date_from": period[1], "date_to": period[2]}
+        try:
+            result = await toolkit.render_chart(chart_id, **kwargs)
+        except Exception:
+            logger.warning("ai_auto_chart_failed", extra={"agent": spec.name, "chart": chart_id})
+            return
+        if "error" in result:
+            logger.warning("ai_auto_chart_refused", extra={"agent": spec.name, "chart": chart_id})
+
+    @staticmethod
+    async def _preload(
+        spec: AgentSpec,
+        toolkit: AgentToolkit,
+        *,
+        period: tuple[str, date, date] | None = None,
+        day: date | None = None,
+    ) -> str | None:
+        """The agent's `preload` tools, run as the model would run them (same
+        guards, same grounding), rendered for its instructions. A read that
+        fails is left out: the model can still call that tool itself.
+
+        `period` and `day` are what the question names (`periods.asked_period`,
+        `asked_day`): the tools that take them read those dates instead of
+        their defaults, so the data in front of the model is the data asked for.
+        """
+        sections: list[str] = []
+        named: str | None = None
+        for name in spec.preload:
+            kwargs: dict[str, Any] = {}
+            if period is not None and name in _PERIOD_TOOLS:
+                kwargs = {"date_from": period[1], "date_to": period[2]}
+                named = f"{period[0]}, {period[1].isoformat()} to {period[2].isoformat()}"
+            elif day is not None and name in _DAY_TOOLS:
+                kwargs = {"day": day}
+                named = day.isoformat()
+            try:
+                result = await getattr(toolkit, name)(**kwargs)
+            # Whatever went wrong, a missing read only costs the model a tool call.
+            except Exception:
+                logger.warning("ai_preload_failed", extra={"agent": spec.name, "tool": name})
+                continue
+            if "error" in result:
+                continue
+            body = json.dumps(result, ensure_ascii=False, separators=(",", ":"), default=str)
+            sections.append(f"- {name}: {body}")
+        if not sections:
+            return None
+        header = (
+            "Already read for this question, current data. Answer from it directly, without "
+            "calling these tools again; call a tool only for what is not here (another period, "
+            "day, branch or booking):"
+        )
+        if named is not None:
+            header = (
+                f"The question asks about {named}: the data below was read for exactly that, "
+                f"so answer from it and name that period.\n{header}"
+            )
+        return header + "\n" + "\n".join(sections)
 
     @staticmethod
     def _offers_note(

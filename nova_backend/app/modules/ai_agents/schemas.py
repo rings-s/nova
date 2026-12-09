@@ -155,6 +155,45 @@ class BookingTicketOut(ApiSchema):
     ticket_page_url: str
 
 
+class SourceOut(ApiSchema):
+    """One record an answer was given (docs/13 section 5.2.3): a tool's read, or
+    `business_facts`, and the local dates it covers when it covers a period."""
+
+    tool: str
+    date_from: str | None = None
+    date_to: str | None = None
+
+
+class PanelStatOut(ApiSchema):
+    #: A metric or field name the client labels.
+    key: str
+    value: str
+    #: count, money, ratio, hours or minutes.
+    unit: str = "count"
+
+
+class PanelRowOut(ApiSchema):
+    title: str
+    detail: str | None = None
+    meta: str | None = None
+    status: str | None = None
+
+
+class PanelOut(ApiSchema):
+    """What a staff agent's reads showed, for the screen (`panels.py`): figures
+    and short lists exactly as the tools returned them, never the model's."""
+
+    kind: str
+    title: str
+    subject: str | None = None
+    date_from: str | None = None
+    date_to: str | None = None
+    currency: str | None = None
+    stats: list[PanelStatOut] = []
+    rows: list[PanelRowOut] = []
+    total: int | None = None
+
+
 class AiChatResponse(ApiSchema):
     """docs/07 section 10, with docs/13 section 3.4's additions."""
 
@@ -188,9 +227,14 @@ class AiChatResponse(ApiSchema):
     confidence: float = 0.0
 
     metrics_used: list[str] = []
+    #: What the answer was read from, so a person can see which records and dates
+    #: it rests on. Never written by the model: each one is a read that happened.
+    sources: list[SourceOut] = []
     #: Built by the analytics context, taken from what tools rendered this turn.
     charts: list[ChartOut] = []
     proposed_actions: list[ProposedActionOut] = []
+    #: Staff agents: the figures and lists their reads returned, as cards.
+    panels: list[PanelOut] = []
 
 
 class AgentInfoOut(ApiSchema):

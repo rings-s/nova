@@ -7,6 +7,7 @@ it. Sara's chat service is built here too, on the voice engine.
 """
 
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from typing import Annotated
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.deps import get_db_session, get_tenant_context
+from app.db.session import get_session_factory
 from app.integrations.payments.moyasar import PaymentGateway
 from app.integrations.voice.speech import (
     AudioStore,
@@ -22,7 +24,7 @@ from app.integrations.voice.speech import (
     SpeechSynthesizer,
     build_speech_synthesizer,
 )
-from app.integrations.voice.unifonic import VoiceGateway, build_voice_gateway
+from app.integrations.voice.telnyx import VoiceGateway, build_voice_gateway
 from app.integrations.whatsapp.client import WhatsAppClient
 from app.modules.ai_agents.concurrency import InferenceGate
 from app.modules.ai_agents.dependencies import (
@@ -51,10 +53,28 @@ from app.modules.support.dependencies import build_support_service
 
 
 def get_voice_gateway() -> VoiceGateway:
+    """Telnyx Call Control (`TELNYX_*`). Tests swap in a recording fake."""
     settings = get_settings()
     return build_voice_gateway(
-        api_key=settings.unifonic_voice_api_key, base_url=settings.unifonic_voice_base_url
+        api_key=settings.telnyx_api_key,
+        connection_id=settings.telnyx_call_control_app_id,
+        transcription_engine=settings.telnyx_transcription_engine,
+        voice_ar=settings.telnyx_voice_ar,
+        voice_en=settings.telnyx_voice_en,
     )
+
+
+#: Opens a session; used as `async with sessions() as session`.
+SessionSource = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
+def get_voice_sessions() -> SessionSource:
+    """Sessions for a call event handled after its webhook was answered.
+
+    Not the request's own session, which FastAPI closes with the request.
+    Tests swap in the test's session.
+    """
+    return get_session_factory()
 
 
 _audio_store: AudioStore | None = None
@@ -69,7 +89,7 @@ def get_audio_store() -> AudioStore:
 
 
 def get_speech_synthesizer() -> SpeechSynthesizer | None:
-    """Sara's voice (`VOICE_TTS_*`), or None for Unifonic's own."""
+    """Sara's voice (`VOICE_TTS_*`), or None for Telnyx's own."""
     return build_speech_synthesizer(get_settings())
 
 
@@ -171,6 +191,7 @@ class VoiceCallServices:
         whatsapp: Annotated[WhatsAppClient, Depends(get_whatsapp_client)],
         voice: Annotated[SaraVoice, Depends(get_sara_voice)],
         gate: Annotated[Callable[[], InferenceGate] | None, Depends(get_voice_turn_gate)],
+        sessions: Annotated[SessionSource, Depends(get_voice_sessions)],
     ) -> None:
         self.engine = engine
         self.transaction = transaction
@@ -180,6 +201,7 @@ class VoiceCallServices:
         self.whatsapp = whatsapp
         self.voice = voice
         self.gate = gate
+        self.sessions = sessions
 
     def build(self, session: AsyncSession, tenant_id: UUID) -> CallCenterService:
         chat = AiChatService(

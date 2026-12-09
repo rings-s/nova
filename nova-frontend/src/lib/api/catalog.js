@@ -53,7 +53,7 @@ function defined(fields) {
  */
 
 /**
- * A service category from the platform's list, which only a NOVA administrator
+ * A service category from the platform's list, which only a Nuvyra administrator
  * edits. Salons choose from it (`listCategories` in discovery.js).
  * @typedef {Object} Category
  * @property {string} id

@@ -10,9 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.deps import get_db_session, get_tenant_context
 from app.core.security import AuthorizationError, Principal
+from app.integrations.payments.bnpl import BnplGateway, build_bnpl_gateways
 from app.integrations.payments.moyasar import PaymentGateway, build_payment_gateway
 from app.modules.booking.dependencies import build_booking_service, get_booking_service
 from app.modules.booking.service import BookingService
+from app.modules.catalog.dependencies import build_catalog_service
+from app.modules.identity.dependencies import build_customer_service
 from app.modules.payment.repository import (
     PaymentRepository,
     SettlementRepository,
@@ -39,12 +42,18 @@ def get_payment_gateway() -> PaymentGateway:
     )
 
 
+def get_bnpl_gateways() -> dict[str, BnplGateway]:
+    """Tabby and Tamara (ADR-0022), each live only when its keys are set."""
+    return build_bnpl_gateways(get_settings())
+
+
 def build_payment_service(
     session: AsyncSession,
     tenant_id: UUID,
     *,
     gateway: PaymentGateway | None = None,
     bookings: BookingService | None = None,
+    bnpl: dict[str, BnplGateway] | None = None,
 ) -> PaymentService:
     """Assembles the service outside the request DI graph.
 
@@ -62,6 +71,10 @@ def build_payment_service(
         default_deposit_percent=settings.default_deposit_percent,
         checkout_ttl_minutes=settings.moyasar_checkout_ttl_minutes,
         publishable_key=settings.moyasar_publishable_key,
+        apple_pay_label=settings.moyasar_apple_pay_label,
+        bnpl=bnpl if bnpl is not None else get_bnpl_gateways(),
+        customers=build_customer_service(session, tenant_id),
+        catalog=build_catalog_service(session, tenant_id),
     )
 
 
@@ -70,8 +83,9 @@ def get_payment_service(
     tenant_id: Annotated[UUID, Depends(get_tenant_context)],
     gateway: Annotated[PaymentGateway, Depends(get_payment_gateway)],
     bookings: Annotated[BookingService, Depends(get_booking_service)],
+    bnpl: Annotated[dict[str, BnplGateway], Depends(get_bnpl_gateways)],
 ) -> PaymentService:
-    return build_payment_service(session, tenant_id, gateway=gateway, bookings=bookings)
+    return build_payment_service(session, tenant_id, gateway=gateway, bookings=bookings, bnpl=bnpl)
 
 
 def get_webhook_processor(

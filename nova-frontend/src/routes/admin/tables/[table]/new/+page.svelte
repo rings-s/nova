@@ -61,7 +61,7 @@
 </script>
 
 <svelte:head
-	><title>{t('Add row')} · {humanize(table)} — {t('NOVA administration')}</title></svelte:head
+	><title>{t('Add row')} · {humanize(table)} — {t('Nuvyra administration')}</title></svelte:head
 >
 
 <a
@@ -71,7 +71,7 @@
 	<Icon name="chevron-left" class="size-4 rtl:rotate-180" />
 	{humanize(table)}
 </a>
-<PageHeader eyebrow={t('NOVA administration')} title={t('Add row')} subtitle={table} />
+<PageHeader eyebrow={t('Nuvyra administration')} title={t('Add row')} subtitle={table} />
 
 {#if error}
 	<Alert tone="error" class="mt-6">{error}</Alert>

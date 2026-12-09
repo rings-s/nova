@@ -28,7 +28,7 @@ export const planTagline = (tier) => (PLAN_COPY[tier] ? t(PLAN_COPY[tier].taglin
 
 /** `included_features` keys (billing/domain.py `PLANS`), as a salon reads them. */
 const FEATURE_LABELS = {
-	marketplace_profile: m('Listing on the NOVA marketplace'),
+	marketplace_profile: m('Listing on the Nuvyra marketplace'),
 	calendar: m('Calendar and online booking'),
 	queue_and_tickets: m('Walk-in queue and tickets'),
 	ai_booking_agent: m('AI booking assistant'),

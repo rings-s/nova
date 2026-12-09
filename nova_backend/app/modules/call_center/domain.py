@@ -83,10 +83,14 @@ class KeypadAction(StrEnum):
 CODE_LENGTH = 4
 CODE_TTL = timedelta(minutes=5)
 MAX_CODE_ATTEMPTS = 3
-#: A call link outlives any real call; past it, Unifonic's next POST is refused.
-#: Every reply issues a fresh one, so a call idle this long can never go on:
-#: the caller hung up, and the sweep ends it.
+#: A call's events URL outlives any real call; past it, Telnyx's next event is
+#: refused. A call idle this long can never go on: its `call.hangup` was lost,
+#: and the sweep ends it.
 CALL_LINK_TTL = timedelta(hours=2)
+#: How long one caller turn may keep the model busy. Speech that arrives
+#: meanwhile is not a second turn: the caller hears the answer to the first.
+#: Past this, a turn whose process died no longer blocks the call.
+THINKING_TTL = timedelta(seconds=30)
 
 LOCALES = frozenset({"ar", "en"})
 
@@ -116,9 +120,9 @@ def heard_clearly(text: str, confidence: float | None, *, minimum: float) -> boo
     return confidence is None or confidence >= minimum
 
 
-def answer_key(raw: bytes) -> str:
-    """Identifies one webhook delivery, so a retried POST is answered, not re-run."""
-    return hashlib.sha256(raw).hexdigest()
+def answer_key(event_id: str) -> str:
+    """Identifies one webhook event, so a delivery Telnyx retries is not re-run."""
+    return hashlib.sha256(event_id.encode()).hexdigest()
 
 
 @dataclass
@@ -148,6 +152,8 @@ class Call:
     reminder_answered: bool = False
     last_answer_key: str | None = None
     last_reply: str | None = None
+    #: When the model started on the caller's present turn; None between turns.
+    thinking_since: datetime | None = None
 
     @classmethod
     def outbound_reminder(
@@ -195,8 +201,34 @@ class Call:
         return self.purpose is CallPurpose.REMINDER and not self.reminder_answered
 
     def is_repeat(self, key: str) -> bool:
-        """The same delivery again: Unifonic retried a POST we already answered."""
+        """The same event again: Telnyx retried one we already answered."""
         return self.last_answer_key == key and self.last_reply is not None
+
+    def is_thinking(self, now: datetime) -> bool:
+        """Whether the model is still on the caller's last turn."""
+        return self.thinking_since is not None and now - self.thinking_since < THINKING_TTL
+
+    def begin_thinking(self, now: datetime) -> None:
+        self.thinking_since = now
+
+    def done_thinking(self) -> None:
+        self.thinking_since = None
+
+    def keys_wanted(self) -> int:
+        """How many keys the keypad collects: a whole code while one is awaited."""
+        if self.code_hash is not None and not self.verified and not self.awaiting_reminder_answer():
+            return CODE_LENGTH
+        return 1
+
+    def hung_up(self, *, now: datetime) -> None:
+        """The line went dead. A reminder nobody answered with a key is `no_answer`."""
+        if self.ended:
+            return
+        self.done_thinking()
+        if self.awaiting_reminder_answer() and self.outcome is None:
+            self.end(CallOutcome.NO_ANSWER, now=now)
+        else:
+            self.end(now=now)
 
     def remember(self, key: str | None, reply: str) -> None:
         self.last_answer_key = key

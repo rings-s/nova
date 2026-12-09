@@ -18,7 +18,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 
 from app.core.schemas import Page
-from app.core.throttling import default_rate_limit
+from app.core.throttling import analytics_rate_limit
 from app.modules.analytics.dependencies import get_analytics_service
 from app.modules.analytics.domain import (
     Dimension,
@@ -49,7 +49,7 @@ router = APIRouter(
     tags=["analytics"],
     dependencies=[
         Depends(RequirePermission(StaffPermission.VIEW_ANALYTICS)),
-        Depends(default_rate_limit),
+        Depends(analytics_rate_limit),
     ],
 )
 
@@ -229,7 +229,7 @@ async def get_financial_summary(
     """The accountant's ledger for one window.
 
     Needs `view_financials` as well as the router's `view_analytics`: it shows
-    payouts, commission and what NOVA invoiced, not a dashboard.
+    payouts, commission and what Nuvyra invoiced, not a dashboard.
     """
     report = await service.financial_summary(business_id, date_from=date_from, date_to=date_to)
     summary = report.summary

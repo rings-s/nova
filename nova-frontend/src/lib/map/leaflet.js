@@ -1,5 +1,5 @@
 /**
- * The Leaflet set-up every NOVA map repeats: loading the library, drawing the
+ * The Leaflet set-up every Nuvyra map repeats: loading the library, drawing the
  * OpenStreetMap layer, and drawing a pin. The maps themselves
  * (`ListingsMap`, `LocationPicker`) own everything that differs.
  */

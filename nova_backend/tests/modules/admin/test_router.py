@@ -35,6 +35,8 @@ async def _account(db_session: AsyncSession, *, is_superuser: bool = False) -> U
         full_name="Someone",
         password_hash="argon2-not-a-real-hash",
         is_superuser=is_superuser,
+        # Superusers must use two-factor sign-in (ADR-0024).
+        totp_enabled_at=datetime.now(UTC) if is_superuser else None,
     )
     db_session.add(user)
     await db_session.flush()
@@ -246,7 +248,7 @@ async def test_cancelling_a_booking_needs_a_reason_and_runs_the_state_machine(
     await qualify(provider, service)
     customer = await customer_factory(tenant)
     await set_tenant_scope(db_session, tenant.id)
-    # Inside the customer-facing deadline: NOVA support cancels as the business.
+    # Inside the customer-facing deadline: Nuvyra support cancels as the business.
     starts = datetime.now(UTC) + timedelta(hours=2)
     booking = BookingRecord(
         tenant_id=tenant.id,

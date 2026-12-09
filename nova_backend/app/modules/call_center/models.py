@@ -27,7 +27,7 @@ from app.modules.call_center.domain import CallDirection, CallOutcome, CallPurpo
 
 
 class PhoneLineRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
-    """A Unifonic number that rings one business, and the agent who answers it."""
+    """A Telnyx number that rings one business, and the agent who answers it."""
 
     __tablename__ = "phone_lines"
     __table_args__ = (UniqueConstraint("number_e164"),)
@@ -85,6 +85,8 @@ class VoiceCallRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
         UUID(as_uuid=True), nullable=True
     )
     reminder_answered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    #: The last webhook delivery answered, and the answer, for a retried POST.
+    #: The last Telnyx event answered, and the answer, for a retried delivery.
     last_answer_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: When the model started on the present turn (`Call.is_thinking`).
+    thinking_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

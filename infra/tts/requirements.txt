@@ -1,4 +1,4 @@
-# NOVA TTS server. torch and torchaudio are installed first, from the wheel
+# Nuvyra TTS server. torch and torchaudio are installed first, from the wheel
 # index the Dockerfile's TORCH_INDEX names (CUDA or CPU), so they are not here.
 #
 # qwen-tts is installed with --no-deps: it lists gradio, for its own demo app,

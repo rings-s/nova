@@ -16,7 +16,7 @@
 	let { onnavigate, collapsed = false } = $props();
 
 	/**
-	 * @typedef {'/app'|'/app/catalog'|'/app/bookings'|'/app/check-in'|'/app/queue'|'/app/customers'|'/app/calls'|'/app/follow-ups'|'/app/reviews'|'/app/analytics'|'/app/ai'|'/app/billing'|'/app/team'|'/admin'} AppHref
+	 * @typedef {'/app'|'/app/catalog'|'/app/bookings'|'/app/check-in'|'/app/queue'|'/app/customers'|'/app/calls'|'/app/follow-ups'|'/app/cash-drawer'|'/app/reviews'|'/app/analytics'|'/app/accounting'|'/app/ai'|'/app/billing'|'/app/team'|'/admin'} AppHref
 	 * @type {{ label: string, superuser?: boolean, items: { href: AppHref, label: string, icon: import('../ui/Icon.svelte').IconName, needs?: import('../../api/identity.js').StaffPermission|import('../../api/identity.js').StaffPermission[] }[] }[]}
 	 */
 	const groups = [
@@ -27,6 +27,13 @@
 				{ href: '/app/bookings', label: m('Bookings'), icon: 'calendar' },
 				{ href: '/app/check-in', label: m('Check-in'), icon: 'shield-check' },
 				{ href: '/app/queue', label: m('Walk-in queue'), icon: 'users' },
+				// The till: whoever takes payment at the counter.
+				{
+					href: '/app/cash-drawer',
+					label: m('Cash drawer'),
+					icon: 'credit-card',
+					needs: 'take_payments'
+				},
 				{ href: '/app/customers', label: m('Customers'), icon: 'user', needs: 'view_customers' },
 				// Callers' numbers are customer data, as on the customer pages.
 				{ href: '/app/calls', label: m('Calls'), icon: 'phone', needs: 'view_customers' },
@@ -50,6 +57,13 @@
 					icon: 'chart-bar',
 					needs: 'view_analytics'
 				},
+				// The business's own books (docs/16).
+				{
+					href: '/app/accounting',
+					label: m('Accounting'),
+					icon: 'receipt',
+					needs: 'view_financials'
+				},
 				// Shown when the role can use at least one owner agent; the page
 				// itself lists which. Both the accountant and the analyst need one.
 				{
@@ -67,11 +81,11 @@
 				{ href: '/app/team', label: m('Team'), icon: 'user-check' }
 			]
 		},
-		// NOVA administrators only, whichever business they are in.
+		// Nuvyra administrators only, whichever business they are in.
 		{
 			label: m('Platform'),
 			superuser: true,
-			items: [{ href: '/admin', label: m('NOVA administration'), icon: 'shield-check' }]
+			items: [{ href: '/admin', label: m('Nuvyra administration'), icon: 'shield-check' }]
 		}
 	];
 

@@ -9,7 +9,7 @@ with no writer because nothing could verify the claim:
      public discovery surface, which does not exist."
 
 These are the tests for that derivation. Every one of them is really the same
-assertion from a different angle: NOVA charges only when it can *prove* it
+assertion from a different angle: Nuvyra charges only when it can *prove* it
 introduced the customer, and every unprovable case falls back to the free
 `direct_link` default, because docs/11 names the opposite mistake a P1:
 
@@ -40,7 +40,7 @@ async def signed_in_customer(db_session: AsyncSession) -> User:
 
     Self-service is what a marketplace booking *is*: staff booking on behalf of
     someone at the counter is `RECEPTION` by definition, and can never be
-    attributed to NOVA however many referral tokens are attached.
+    attributed to Nuvyra however many referral tokens are attached.
     """
     user = User(
         email=f"customer-{uuid4().hex[:8]}@example.com",
@@ -113,7 +113,7 @@ async def test_a_booking_after_a_marketplace_click_is_billable(customer_client, 
     """The whole point: discovery → referral → booking → `marketplace`.
 
     Before this existed, this booking was recorded as `direct_link` and the
-    commission line accrued 0.00 (ADR-0009). It is the first path in NOVA that
+    commission line accrued 0.00 (ADR-0009). It is the first path in Nuvyra that
     can produce a chargeable booking at all.
     """
     referral = await customer_client.post(f"{DISCOVERY}/businesses/{salon.business.slug}/referrals")
@@ -259,7 +259,7 @@ async def test_a_declared_channel_the_salon_owns_is_not_upgraded(customer_client
     """A WhatsApp booking is the salon's own channel and stays free.
 
     Only the unattributed `direct_link` default is ever upgraded — otherwise a
-    stray token re-labels a booking the salon earned itself as one NOVA is owed
+    stray token re-labels a booking the salon earned itself as one Nuvyra is owed
     35% on.
     """
     token = (

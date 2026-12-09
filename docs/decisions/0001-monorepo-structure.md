@@ -8,7 +8,7 @@ and skips the frontend jobs rather than failing. The monorepo decision itself st
 
 ## Context
 
-NOVA needs a backend (FastAPI), frontend (SvelteKit), infra config, and docs. Team is
+Nuvyra needs a backend (FastAPI), frontend (SvelteKit), infra config, and docs. Team is
 small/solo at this stage.
 
 ## Decision

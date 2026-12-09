@@ -13,6 +13,7 @@ import { MARKETING } from './ar/marketing.js';
 import { CUSTOMER } from './ar/customer.js';
 import { DASHBOARD } from './ar/dashboard.js';
 import { ADMIN } from './ar/admin.js';
+import { ACCOUNTING } from './ar/accounting.js';
 
 /** @type {Record<string, string | Partial<Record<Intl.LDMLPluralRule, string>>>} */
 export const AR = {
@@ -22,5 +23,6 @@ export const AR = {
 	...MARKETING,
 	...CUSTOMER,
 	...DASHBOARD,
-	...ADMIN
+	...ADMIN,
+	...ACCOUNTING
 };

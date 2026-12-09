@@ -79,6 +79,22 @@ class OfferedSlot:
 
 
 @dataclass(frozen=True)
+class OfferedVisit:
+    """One start time for a multi-service visit: a slot per service, back to
+    back, each with the provider who would perform it (ADR-0023)."""
+
+    legs: list[OfferedSlot]
+
+
+@dataclass(frozen=True)
+class PublicVisitAvailability:
+    business: Any
+    services: list[Any]
+    visits: list[OfferedVisit]
+    more_from: date | None = None
+
+
+@dataclass(frozen=True)
 class PublicAvailability:
     """Slots for one service across every provider qualified for it."""
 
@@ -419,10 +435,66 @@ class DiscoveryService:
             business=business, service=service, slots=offered[:keep], more_from=more_from
         )
 
+    async def public_visit_availability(
+        self,
+        slug: str,
+        service_ids: list[UUID],
+        *,
+        date_from: datetime,
+        date_to: datetime,
+        availability_reader: Callable[[UUID], Awaitable[Any]],
+    ) -> PublicVisitAvailability:
+        """Start times at which several services can be booked back to back at
+        one branch, each leg with a published provider qualified for it.
+
+        The same bounds as `public_availability`: the window, and the cap
+        counted in visits.
+        """
+        validate_availability_window(
+            date_from=date_from, date_to=date_to, max_days=self.max_availability_days
+        )
+        business: Any = None
+        services = []
+        published: dict[UUID, Any] = {}
+        for service_id in service_ids:
+            business, service = await self.get_bookable_service(slug, service_id)
+            services.append(service)
+            for provider in await self.list_bookable_providers(service_id, service.location_id):
+                published[provider.id] = provider
+
+        bookings = await availability_reader(business.tenant_id)
+        visits = [
+            OfferedVisit(
+                legs=[
+                    OfferedSlot(provider=published[slot.provider_id], slot=slot)
+                    for slot in visit.legs
+                ]
+            )
+            for visit in await bookings.availability_for_visit(
+                service_ids=service_ids,
+                date_from=date_from,
+                date_to=date_to,
+                provider_ids=list(published),
+            )
+        ]
+
+        locations = await self.catalog.list_locations(business.id)
+        timezone = next(
+            location.timezone for location in locations if location.id == services[0].location_id
+        )
+        keep, more_from = trim_to_whole_days(
+            [visit.legs[0].slot.starts_at for visit in visits],
+            cap=self.max_public_slots,
+            timezone=timezone,
+        )
+        return PublicVisitAvailability(
+            business=business, services=services, visits=visits[:keep], more_from=more_from
+        )
+
     # --- referral -----------------------------------------------------------
 
     async def record_referral(self, slug: str, *, now: datetime | None = None) -> IssuedReferral:
-        """Records that NOVA sent a customer to this storefront.
+        """Records that Nuvyra sent a customer to this storefront.
 
         This is the writer ADR-0008 was waiting for, and every part of it is
         shaped by the fact that the row eventually costs a salon 35%:
@@ -493,10 +565,10 @@ class AttributionService:
         booking_id: UUID | None = None,
         now: datetime | None = None,
     ) -> bool:
-        """Whether this token proves NOVA introduced the customer to *this* business.
+        """Whether this token proves Nuvyra introduced the customer to *this* business.
 
         Every way of answering wrong answers `False`, because ADR-0008 fixed
-        the direction ambiguity resolves in: under-charging NOVA is lost
+        the direction ambiguity resolves in: under-charging Nuvyra is lost
         revenue, while charging a salon for a customer it already had is the P1
         docs/11 section 3 names. A token that is absent, unknown, expired, or
         issued for a different business is therefore simply not a marketplace

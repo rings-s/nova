@@ -1,6 +1,6 @@
 """Money routes and owner agents, by the caller's role in the salon. Needs Postgres.
 
-`require_staff` answers "does this person work at a salon on NOVA". These
+`require_staff` answers "does this person work at a salon on Nuvyra". These
 answer "may this person, in this salon, do this": read from the tenant's
 `memberships` row, never from the token's `roles`, which is flattened across
 every salon a user works at. The policy itself is pinned without a database in
@@ -28,6 +28,9 @@ _FINANCIALS = {StaffPermission.VIEW_FINANCIALS}
 _INSIGHTS = {StaffPermission.VIEW_ANALYTICS}
 _CATALOG = {StaffPermission.MANAGE_CATALOG}
 _CUSTOMERS = {StaffPermission.VIEW_CUSTOMERS}
+_KEEP_BOOKS = {StaffPermission.MANAGE_BOOKKEEPING}
+_CLOSE_BOOKS = {StaffPermission.CLOSE_BOOKS}
+_BOOKS = "accounting/businesses/{business_id}"
 
 #: A request that reaches each gate, and the permissions it needs. Bodies are
 #: minimal: a caller let through may still get a 404 or a 422, and only an
@@ -57,6 +60,14 @@ GATED = [
     ("GET", "follow-ups", _CUSTOMERS),
     ("GET", "follow-ups/count", _CUSTOMERS),
     ("POST", "follow-ups/{stranger}/resolve", _CUSTOMERS),
+    ("POST", f"{_BOOKS}/setup", _KEEP_BOOKS),
+    ("GET", f"{_BOOKS}/settings", _FINANCIALS),
+    ("POST", f"{_BOOKS}/journal-entries", _KEEP_BOOKS),
+    ("POST", f"{_BOOKS}/periods/close", _CLOSE_BOOKS),
+    ("POST", f"{_BOOKS}/periods/reopen", _CLOSE_BOOKS),
+    ("GET", f"{_BOOKS}/reports/trial-balance", _FINANCIALS),
+    ("GET", f"{_BOOKS}/reports/balance-sheet/export", _FINANCIALS),
+    ("PATCH", "accounting/accounts/{stranger}", _KEEP_BOOKS),
 ]
 
 
@@ -173,7 +184,7 @@ async def test_my_access_is_per_salon_not_the_flattened_token(
 
     assert at_owned["role"] == "owner"
     assert at_staffed["role"] == "receptionist"
-    assert at_staffed["permissions"] == ["view_customers"]
+    assert at_staffed["permissions"] == ["take_payments", "view_customers"]
     assert at_staffed["manageable_roles"] == []
 
 
@@ -236,6 +247,8 @@ async def _ask(client: AsyncClient, tenant, business, agent: str):
         (MembershipRole.PROVIDER, "analyst_agent"),
         (MembershipRole.RECEPTIONIST, "business_manager_agent"),
         (MembershipRole.PROVIDER, "billing_agent"),
+        (MembershipRole.RECEPTIONIST, "catalog_coach_agent"),
+        (MembershipRole.PROVIDER, "catalog_coach_agent"),
     ],
 )
 async def test_front_desk_staff_cannot_reach_the_owner_agents(
@@ -264,3 +277,21 @@ async def test_a_manager_reaches_the_accountant(
 
     assert response.status_code == 200, response.text
     assert response.json()["agent"] == "accountant_agent"
+
+
+@pytest.mark.parametrize("role", [MembershipRole.RECEPTIONIST, MembershipRole.PROVIDER])
+async def test_every_member_reaches_the_shift_lead(
+    app: FastAPI, client: AsyncClient, db_session: AsyncSession, as_owner, salon, role
+):
+    """It reads only what every member's calendar and queue board already show."""
+    tenant, business = salon
+    await set_tenant_scope(db_session, tenant.id)
+    await build_billing_service(db_session, tenant.id).subscribe(business_id=business.id)
+    principal = await _staff(db_session, as_owner, tenant, role)
+    app.dependency_overrides[get_principal] = lambda: principal
+    _engine_off(app)
+
+    response = await _ask(client, tenant, business, "front_desk_agent")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["agent"] == "front_desk_agent"

@@ -42,7 +42,7 @@ from app.modules.notification.dependencies import (
     build_notification_sweeper,
 )
 from app.modules.payment.dependencies import build_settlement_reader
-from app.modules.payment.domain import CapturedPayment
+from app.modules.payment.domain import CapturedPayment, SettledRefund
 from app.worker.outbox import dispatch_pending_events
 
 logger = logging.getLogger(__name__)
@@ -253,10 +253,14 @@ class _DayTakings:
     currency: str
     collected: Decimal = Decimal("0.00")
     booking_ids: list[UUID] = field(default_factory=list)
+    refunded: Decimal = Decimal("0.00")
+    refund_ids: list[UUID] = field(default_factory=list)
 
 
 def _group_takings(
-    payments: Sequence[CapturedPayment], business_of: dict[UUID, UUID]
+    payments: Sequence[CapturedPayment],
+    business_of: dict[UUID, UUID],
+    refunds: Sequence[SettledRefund] = (),
 ) -> dict[UUID, _DayTakings]:
     """Turns a day of payments into one settlement per business.
 
@@ -295,13 +299,41 @@ def _group_takings(
 
         day.collected += payment.collected
         day.booking_ids.append(payment.booking_id)
+
+    # A refund is clawed back from the payout for the day it was made, even a
+    # day with no captures of its own.
+    for refund in refunds:
+        business_id = business_of.get(refund.booking_id)
+        if business_id is None:
+            logger.warning(
+                "payout_refund_booking_unresolved", extra={"refund_id": str(refund.refund_id)}
+            )
+            continue
+        day = takings.setdefault(business_id, _DayTakings(currency=refund.currency))
+        if refund.currency != day.currency:
+            logger.warning(
+                "payout_currency_mismatch",
+                extra={
+                    "business_id": str(business_id),
+                    "expected": day.currency,
+                    "found": refund.currency,
+                },
+            )
+            continue
+        day.refunded += refund.amount
+        day.refund_ids.append(refund.refund_id)
     return takings
 
 
 async def settle_daily_payouts(ctx: dict) -> int:
     """Pays each business yesterday's takings (docs/11 section 8).
 
-        payout = collected - 2.5% processing - commission due
+        payout = captures (gross) - 2.5% processing - commission due
+                 + commission credited - refunds made yesterday - shortfall carried in
+
+    A refund is clawed back on the day it is made, so a business with a
+    refund and no captures still gets a (possibly zero) payout row, which
+    carries any shortfall to the next one.
 
     Runs on yesterday rather than today because a day is only settleable once
     it is over: a capture at 23:50 has to land in the same payout as one at
@@ -327,30 +359,39 @@ async def settle_daily_payouts(ctx: dict) -> int:
 
     async with session_factory() as session:
         await bypass_tenant_scope(session)
-        captured = await build_settlement_reader(session).list_captured_between(
-            start=start, end=start + timedelta(days=1)
-        )
+        reader = build_settlement_reader(session)
+        captured = await reader.list_captured_between(start=start, end=start + timedelta(days=1))
+        refunded = await reader.list_refunds_between(start=start, end=start + timedelta(days=1))
 
     by_tenant: dict[UUID, list[CapturedPayment]] = defaultdict(list)
     for payment in captured:
         by_tenant[payment.tenant_id].append(payment)
+    refunds_by_tenant: dict[UUID, list[SettledRefund]] = defaultdict(list)
+    for refund in refunded:
+        refunds_by_tenant[refund.tenant_id].append(refund)
 
     settled = 0
-    for tenant_id, payments in by_tenant.items():
+    for tenant_id in by_tenant.keys() | refunds_by_tenant.keys():
+        payments = by_tenant.get(tenant_id, [])
+        refunds = refunds_by_tenant.get(tenant_id, [])
         try:
             async with session_factory() as session:
                 await set_tenant_scope(session, tenant_id)
 
                 bookings = build_booking_service(session, tenant_id)
-                business_of = await bookings.businesses_for([p.booking_id for p in payments])
+                business_of = await bookings.businesses_for(
+                    list({p.booking_id for p in payments} | {r.booking_id for r in refunds})
+                )
 
                 billing = build_billing_service(session, tenant_id)
-                for business_id, day in _group_takings(payments, business_of).items():
+                for business_id, day in _group_takings(payments, business_of, refunds).items():
                     payout = await billing.settle_payout(
                         business_id=business_id,
                         payout_date=payout_date,
                         collected=Money(amount=day.collected, currency=day.currency),
                         booking_ids=day.booking_ids,
+                        refunded=Money(amount=day.refunded, currency=day.currency),
+                        refund_ids=day.refund_ids,
                         now=now,
                     )
                     if payout is not None:
@@ -361,6 +402,68 @@ async def settle_daily_payouts(ctx: dict) -> int:
 
     logger.info("payouts_settled", extra={"count": settled, "payout_date": payout_date.isoformat()})
     return settled
+
+
+async def invoice_uncollected_completions(ctx: dict) -> int:
+    """Invoices yesterday's completed visits nobody checked out (docs/16).
+
+    A booking completed with the plain "Complete" button, or by a provider at
+    the chair, still needs its tax invoice: it is issued here, owed by the
+    customer until someone takes payment against it. Runs at 00:30 Riyadh;
+    "yesterday" is each business's own, in its timezone. Each tenant commits
+    separately.
+    """
+    from app.modules.accounting.dependencies import build_books_sweeper, build_sales_service
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await bypass_tenant_scope(session)
+        books = await build_books_sweeper(session).list_books()
+
+    issued = 0
+    for tenant_id, business_id in books:
+        try:
+            async with session_factory() as session:
+                await set_tenant_scope(session, tenant_id)
+                sales = build_sales_service(session, tenant_id)
+                issued += await sales.invoice_uncollected(business_id)
+                await session.commit()
+        except Exception:
+            logger.exception(
+                "uncollected_invoicing_failed",
+                extra={"tenant_id": str(tenant_id), "business_id": str(business_id)},
+            )
+    logger.info("uncollected_completions_invoiced", extra={"count": issued})
+    return issued
+
+
+async def post_recurring_expenses(ctx: dict) -> int:
+    """Posts each business's recurring expenses that came due (docs/16).
+
+    Idempotent: an occurrence already posted is skipped, and a unique index
+    refuses a second. Each tenant commits separately.
+    """
+    from app.modules.accounting.dependencies import build_books_sweeper, build_expense_service
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await bypass_tenant_scope(session)
+        books = await build_books_sweeper(session).list_books()
+
+    posted = 0
+    for tenant_id, business_id in books:
+        try:
+            async with session_factory() as session:
+                await set_tenant_scope(session, tenant_id)
+                posted += await build_expense_service(session, tenant_id).run_recurring(business_id)
+                await session.commit()
+        except Exception:
+            logger.exception(
+                "recurring_expenses_failed",
+                extra={"tenant_id": str(tenant_id), "business_id": str(business_id)},
+            )
+    logger.info("recurring_expenses_posted", extra={"count": posted})
+    return posted
 
 
 async def expire_trials(ctx: dict) -> int:
@@ -402,7 +505,7 @@ async def advance_dunning(ctx: dict) -> int:
 
     Retries land on days 3, 7 and 14 past due; day 21 hides the marketplace
     listing. Nothing here touches the calendar, the queue, or a single existing
-    booking — docs/11 is emphatic that non-payment removes NOVA's marketing and
+    booking — docs/11 is emphatic that non-payment removes Nuvyra's marketing and
     never the salon's operations.
     """
     from app.modules.billing.dependencies import build_billing_service, build_billing_sweeper
@@ -436,8 +539,9 @@ async def place_reminder_calls(ctx: dict) -> int:
 
     Only a customer who consented to calls, from the business's own line,
     during the day where the branch is, once per booking (a unique index, so a
-    second sweep cannot ring twice). Without `VOICE_PUBLIC_BASE_URL` Unifonic
-    would have nowhere to send the answer, so nothing is placed. Each booking
+    second sweep cannot ring twice). Without `VOICE_PUBLIC_BASE_URL` Telnyx
+    would have nowhere to send the call's events, and without Telnyx's key and
+    Call Control Application nothing can be dialled, so nothing is placed. Each booking
     commits on its own, and its call is committed before it is dialled. A dial
     that certainly did not ring removes the call, so the next hourly sweep
     tries again; one that may have rung (a timeout) is never tried again.
@@ -447,7 +551,11 @@ async def place_reminder_calls(ctx: dict) -> int:
     from app.modules.call_center.service import REMINDER_LEAD
 
     settings = get_settings()
-    if not settings.voice_public_base_url or not settings.unifonic_voice_api_key:
+    if not (
+        settings.voice_public_base_url
+        and settings.telnyx_api_key
+        and settings.telnyx_call_control_app_id
+    ):
         return 0
     now = datetime.now(UTC)
     session_factory = get_session_factory()
@@ -472,12 +580,12 @@ async def place_reminder_calls(ctx: dict) -> int:
                     window=(settings.voice_call_window_start, settings.voice_call_window_end),
                     daily_cap=settings.voice_reminder_daily_cap,
                 )
-                # Committed before it rings: the customer's first keypress must
-                # find the call, and so must the next sweep, whatever the dial does.
+                # Committed before it rings: Telnyx's `call.answered` must find
+                # the call, and so must the next sweep, whatever the dial does.
                 await session.commit()
                 if plan is None:
                     continue
-                outcome = await service.dial_reminder(plan, base_url=settings.voice_public_base_url)
+                outcome = await service.dial_reminder(plan)
                 await set_tenant_scope(session, tenant_id)
                 await service.record_dial(plan, outcome)
                 await session.commit()
@@ -492,8 +600,8 @@ async def place_reminder_calls(ctx: dict) -> int:
 
 
 async def end_abandoned_calls(ctx: dict) -> int:
-    """Ends calls the caller hung up on, once no link they were given still
-    works (ADR-0017). Unifonic sends nothing on a hang-up."""
+    """Ends calls whose `call.hangup` never arrived, once their events URL no
+    longer works (ADR-0017, ADR-0025). Telnyx's hang-up event ends the rest."""
     from app.modules.call_center.dependencies import build_call_sweeper
 
     session_factory = get_session_factory()
@@ -524,6 +632,38 @@ async def scrub_old_calls(ctx: dict) -> int:
     if scrubbed:
         logger.info("calls_scrubbed", extra={"count": scrubbed})
     return scrubbed
+
+
+async def reindex_knowledge(ctx: dict) -> int:
+    """Brings each subscribed business's knowledge base in line with its records
+    (ADR-0020): new and changed text embedded, unchanged text skipped by hash,
+    text whose record is gone removed. Off when no embedding server is set; a
+    business whose embedding fails is retried at the next sweep."""
+    if not get_settings().embedding_base_url:
+        return 0
+    from app.modules.billing.dependencies import build_billing_sweeper
+    from app.modules.knowledge.dependencies import build_knowledge_service
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await bypass_tenant_scope(session)
+        businesses = await build_billing_sweeper(session).list_billable_subscriptions()
+
+    embedded = 0
+    for tenant_id, business_id in businesses:
+        try:
+            async with session_factory() as session:
+                await set_tenant_scope(session, tenant_id)
+                embedded += await build_knowledge_service(session, tenant_id).reindex_business(
+                    business_id
+                )
+                await session.commit()
+        except Exception:
+            logger.exception("knowledge_reindex_failed", extra={"business_id": str(business_id)})
+
+    if embedded:
+        logger.info("knowledge_reindexed", extra={"sources": embedded})
+    return embedded
 
 
 def encode_job(data: dict[str, Any]) -> bytes:
@@ -563,6 +703,8 @@ class WorkerSettings:
         purge_expired_idempotency_keys,
         close_monthly_invoices,
         settle_daily_payouts,
+        invoice_uncollected_completions,
+        post_recurring_expenses,
         advance_dunning,
         expire_trials,
         place_reminder_calls,
@@ -593,6 +735,9 @@ class WorkerSettings:
         # docs/11 section 8: "Payouts run daily". 04:00 settles the day that
         # just ended, once its refunds and completions have cleared the outbox.
         cron(settle_daily_payouts, hour={4}, minute={0}),
+        # 00:30 in Riyadh: the salons' day just ended.
+        cron(invoice_uncollected_completions, hour={21}, minute={30}),
+        cron(post_recurring_expenses, hour={2}, minute={30}),
         # Daily. The retry schedule lives in the domain (days 3, 7, 14 past
         # due); this job only asks "is anything owing?" and lets
         # `advance_dunning` decide whether today is a retry day.
@@ -604,6 +749,8 @@ class WorkerSettings:
         # Hourly: the call log shows a hung-up call as over within the hour.
         cron(end_abandoned_calls, minute={45}),
         cron(scrub_old_calls, hour={3}, minute={31}),
+        # The knowledge base follows the records within minutes (ADR-0020).
+        cron(reindex_knowledge, minute=set(range(2, 60, 5)), run_at_startup=True),
     ]
 
     on_startup = startup

@@ -335,7 +335,7 @@ def assert_return_url_allowed(return_url: str, *, app_url: str) -> None:
     """Refuses a return URL anywhere but the customer app's own origin.
 
     The gateway sends the customer's browser here once they have paid. An
-    arbitrary value would make NOVA's checkout a redirect to any site, with a
+    arbitrary value would make Nuvyra's checkout a redirect to any site, with a
     genuine payment page in front of it to lend it trust (CWE-601).
     """
     allowed = _origin(app_url)
@@ -377,6 +377,21 @@ class PaymentFact:
     currency: str
     captured_at: datetime | None
     refunded_at: datetime | None
+
+
+class SettledRefund(NamedTuple):
+    """One refund the daily payout claws back (docs/11 section 8).
+
+    Counted once, in the payout for the day it was made: captures are paid
+    out gross, so a refund after the money left has to come back from the
+    salon's next takings.
+    """
+
+    tenant_id: UUID
+    refund_id: UUID
+    booking_id: UUID
+    amount: Decimal
+    currency: str
 
 
 class CapturedPayment(NamedTuple):

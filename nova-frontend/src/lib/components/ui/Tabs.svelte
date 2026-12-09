@@ -50,7 +50,7 @@
 				'inline-flex h-8 shrink-0 items-center gap-2 rounded-[calc(var(--radius-control)-2px)] px-3.5 text-sm font-medium whitespace-nowrap',
 				'focus-ring transition-[background-color,color,box-shadow] duration-fast ease-out-premium',
 				active === tab.id
-					? 'bg-surface text-fg shadow-card ring-1 ring-line dark:bg-slate-700/60 dark:ring-white/5'
+					? 'bg-surface text-fg shadow-card ring-1 ring-line dark:bg-surface dark:ring-white/5'
 					: 'text-fg-muted hover:text-fg'
 			].join(' ')}
 		>

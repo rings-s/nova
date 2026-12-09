@@ -1,4 +1,5 @@
-"""call_center domain: the keypad, the caller's code, the turn cap. Pure — no database."""
+"""call_center domain: the keypad, the caller's code, the turn cap, a turn in
+progress, the line going dead. Pure — no database."""
 
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -7,7 +8,9 @@ import pytest
 
 from app.core.exceptions import ValidationDomainError
 from app.modules.call_center.domain import (
+    CODE_LENGTH,
     CODE_TTL,
+    THINKING_TTL,
     Call,
     CallDirection,
     CallOutcome,
@@ -161,11 +164,56 @@ def test_the_turn_cap_ends_the_call():
 
 def test_a_retried_delivery_is_recognised():
     call = _call()
-    key = answer_key(b'{"speech": "hello"}')
+    key = answer_key("evt-1")
     assert not call.is_repeat(key)
     call.remember(key, "Hello!")
     assert call.is_repeat(key)
-    assert not call.is_repeat(answer_key(b'{"speech": "hello again"}'))
+    assert not call.is_repeat(answer_key("evt-2"))
+
+
+def test_speech_during_a_turn_is_not_a_second_turn_until_the_turn_is_over():
+    call = _call()
+    assert not call.is_thinking(NOW)
+    call.begin_thinking(NOW)
+    assert call.is_thinking(NOW + timedelta(seconds=5))
+    call.done_thinking()
+    assert not call.is_thinking(NOW + timedelta(seconds=5))
+
+
+def test_a_turn_whose_process_died_stops_blocking_the_call():
+    call = _call()
+    call.begin_thinking(NOW)
+    assert not call.is_thinking(NOW + THINKING_TTL)
+
+
+def test_the_keypad_waits_for_a_whole_code_only_while_one_is_awaited():
+    call = _call()
+    assert call.keys_wanted() == 1
+    call.issue_code(code_digest("1234", key=KEY, call_id=call.id), now=NOW)
+    assert call.keys_wanted() == CODE_LENGTH
+    call.check_code(code_digest("1234", key=KEY, call_id=call.id), now=NOW)
+    assert call.keys_wanted() == 1
+    # A reminder's first question is one key, whatever else is going on.
+    assert _reminder().keys_wanted() == 1
+
+
+def test_a_reminder_hung_up_on_before_a_key_was_pressed_is_no_answer():
+    call = _reminder()
+    call.hung_up(now=NOW)
+    assert call.ended
+    assert call.outcome is CallOutcome.NO_ANSWER
+
+
+def test_hanging_up_keeps_what_the_call_achieved():
+    call = _call()
+    call.record(CallOutcome.BOOKED, booking_id=uuid4())
+    call.begin_thinking(NOW)
+    call.hung_up(now=NOW + timedelta(minutes=3))
+    assert call.outcome is CallOutcome.BOOKED
+    assert call.ended_at == NOW + timedelta(minutes=3)
+    assert call.thinking_since is None
+    call.hung_up(now=NOW + timedelta(minutes=9))
+    assert call.ended_at == NOW + timedelta(minutes=3), "a second hang-up event changes nothing"
 
 
 def test_unsure_speech_is_asked_for_again_rather_than_guessed_at():

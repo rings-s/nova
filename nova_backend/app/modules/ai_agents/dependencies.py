@@ -29,6 +29,14 @@ from app.core.security import (
 from app.db.errors import translate_integrity_error
 from app.db.session import get_session_factory, set_discovery_scope, set_tenant_scope
 from app.integrations.payments.moyasar import PaymentGateway
+from app.modules.accounting.dependencies import (
+    build_accounting_service,
+    build_commission_service,
+    build_expense_service,
+    build_report_service,
+    build_sales_service,
+    build_vat_service,
+)
 from app.modules.ai_agents.concurrency import InferenceGate, get_inference_gate
 from app.modules.ai_agents.history import ConversationStore, RedisConversationStore
 from app.modules.ai_agents.runtime import InferenceEngine, build_inference_engine
@@ -44,6 +52,7 @@ from app.modules.catalog.dependencies import build_catalog_service
 from app.modules.discovery.dependencies import build_discovery_service
 from app.modules.discovery.service import DiscoveryService
 from app.modules.identity.dependencies import build_customer_service, build_membership_service
+from app.modules.knowledge.dependencies import build_knowledge_service
 from app.modules.payment.dependencies import build_payment_service, get_payment_gateway
 from app.modules.queue.dependencies import build_queue_service
 from app.modules.support.dependencies import build_support_service
@@ -94,6 +103,13 @@ def _build_services(
         analytics=analytics,
         memberships=build_membership_service(session, tenant_id),
         support=build_support_service(session, tenant_id, customers=customers),
+        knowledge=build_knowledge_service(session, tenant_id, catalog=catalog),
+        books=build_accounting_service(session, tenant_id),
+        ledger=build_report_service(session, tenant_id),
+        sales=build_sales_service(session, tenant_id),
+        expenses=build_expense_service(session, tenant_id),
+        vat=build_vat_service(session, tenant_id),
+        provider_commissions=build_commission_service(session, tenant_id),
     )
 
 

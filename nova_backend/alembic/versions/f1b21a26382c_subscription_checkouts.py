@@ -3,7 +3,7 @@
 A Studio or Chain subscription now starts as `pending_payment` and is billed
 and gated as Solo until its first payment is verified. Each attempt is a row
 here, deliberately not in `payments`: those are a salon's takings, paid out to
-it daily; this is what the salon pays NOVA. `covers_from`/`covers_until` stop
+it daily; this is what the salon pays Nuvyra. `covers_from`/`covers_until` stop
 the monthly close charging the subscription again for months already paid.
 
 Tenant-owned, so row-level security is enabled and forced here, which

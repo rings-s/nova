@@ -7,7 +7,7 @@ customer discovering a salon does not have.
 
 Two properties are load-bearing here and are asserted repeatedly:
 
-  - discovery reads **across** tenants, which nothing else in NOVA does, and
+  - discovery reads **across** tenants, which nothing else in Nuvyra does, and
   - it reads **only published rows**, which is what makes that safe.
 """
 
@@ -44,7 +44,7 @@ async def test_a_customer_with_no_tenant_finds_a_salon_by_name(
 async def test_search_reaches_across_tenants(
     client, tenant_factory, business_factory, location_factory
 ):
-    """The property that separates discovery from every other read in NOVA.
+    """The property that separates discovery from every other read in Nuvyra.
 
     Two salons, two tenants, no shared anything — and one query returns both.
     A `TenantScopedRepository` structurally cannot do this, which is why

@@ -18,7 +18,12 @@ from app.modules.ai_agents.agents import (
     Audience,
     resolve_agent,
 )
-from app.modules.ai_agents.guardrails import OWNER_ONLY_AGENTS
+from app.modules.ai_agents.guardrails import (
+    OWNER_ONLY_AGENTS,
+    GuardrailError,
+    ProposedActionKind,
+    check_proposal,
+)
 from app.modules.ai_agents.schemas import InsightOutput, ManagerOutput
 from app.modules.ai_agents.tools import AgentToolkit
 from app.modules.ai_agents.tools.base import MAX_SHOWN_TEXT, _shown
@@ -37,6 +42,8 @@ def test_the_roster_is_the_one_docs_13_describes():
         "accountant_agent",
         "analyst_agent",
         "business_manager_agent",
+        "front_desk_agent",
+        "catalog_coach_agent",
         "marketplace_agent",
         "call_center_agent",
     }
@@ -103,17 +110,64 @@ def test_only_the_accountant_draws_the_ledger():
     assert LEDGER_CHARTS.issubset(AGENTS["accountant_agent"].charts)
 
 
-def test_only_the_manager_proposes_actions():
+def test_only_the_manager_and_the_coach_propose_and_each_only_its_own_kinds():
     holders = {name for name, spec in AGENTS.items() if "propose_action" in spec.tools}
-    assert holders == {"business_manager_agent"}
-    assert AGENTS["business_manager_agent"].output_type is ManagerOutput
+    assert holders == {"business_manager_agent", "catalog_coach_agent"}
+    for name in holders:
+        spec = AGENTS[name]
+        assert spec.output_type is ManagerOutput, name
+        assert spec.proposal_kinds, name
+    # An agent without the tool has no kinds to propose.
+    for spec in AGENTS.values():
+        if spec.name not in holders:
+            assert spec.proposal_kinds is None, spec.name
+    # Every kind belongs to some agent's job.
+    assert set().union(*(AGENTS[n].proposal_kinds or () for n in holders)) == set(
+        ProposedActionKind
+    )
+    # The coach fixes the catalog; it does not advise on prices or campaigns.
+    coach = AGENTS["catalog_coach_agent"].proposal_kinds or frozenset()
+    assert ProposedActionKind.REVIEW_SERVICE_PRICE not in coach
+    assert ProposedActionKind.START_RETENTION_CAMPAIGN not in coach
+
+
+def test_a_proposal_of_another_agents_kind_is_refused():
+    coach = AGENTS["catalog_coach_agent"].proposal_kinds
+    with pytest.raises(GuardrailError):
+        check_proposal(
+            "review_service_price",
+            metric="unbookable_services",
+            metrics_used={"unbookable_services"},
+            already_proposed=0,
+            allowed_kinds=coach,
+        )
+    kind, _ = check_proposal(
+        "qualify_provider",
+        metric="unbookable_services",
+        metrics_used={"unbookable_services"},
+        already_proposed=0,
+        allowed_kinds=coach,
+    )
+    assert kind is ProposedActionKind.QUALIFY_PROVIDER
+
+
+#: Staff agents any member of the salon may use: their tools read only what a
+#: `require_staff` route already shows every member.
+MEMBER_AGENTS = {"front_desk_agent"}
 
 
 def test_every_owner_agent_needs_a_role_permission_and_no_customer_agent_does():
     """Staff is not enough: the HTTP routes behind these tools are gated by role."""
     for spec in AGENTS.values():
-        is_staff = spec.audience is Audience.STAFF
-        assert (spec.required_permission is not None) is is_staff, spec.name
+        is_owner_agent = spec.audience is Audience.STAFF and spec.name not in MEMBER_AGENTS
+        assert (spec.required_permission is not None) is is_owner_agent, spec.name
+
+
+def test_the_member_agents_only_read():
+    for name in MEMBER_AGENTS:
+        spec = AGENTS[name]
+        assert spec.audience is Audience.STAFF
+        assert not spec.tools & (WRITE_TOOLS | {"propose_action", "escalate_to_human"}), name
 
 
 def test_only_customer_agents_book_and_only_through_an_offer():
@@ -152,6 +206,20 @@ def test_only_the_marketplace_agent_works_across_tenants():
         "hold_slot_at_business",
         "book_held_slot",
     }
+
+
+def test_preloaded_tools_are_the_agents_own_reads_and_need_no_arguments():
+    """The service runs them before the model, with no arguments, every turn."""
+    for spec in AGENTS.values():
+        for name in spec.preload:
+            assert name in spec.tools, f"{spec.name} preloads '{name}', which it does not hold"
+            assert name not in WRITE_TOOLS | {"propose_action", "escalate_to_human"}, name
+            parameters = inspect.signature(getattr(AgentToolkit, name)).parameters.values()
+            assert all(
+                p.default is not inspect.Parameter.empty for p in parameters if p.name != "self"
+            ), f"'{name}' needs arguments, so it cannot be preloaded"
+    # Sara has six seconds a turn; the reads would take them.
+    assert not AGENTS["call_center_agent"].preload
 
 
 def test_tenant_written_text_reaches_the_model_as_one_short_line():

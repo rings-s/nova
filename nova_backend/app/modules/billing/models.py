@@ -135,6 +135,11 @@ class CommissionLineRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
         ),
         Index("ix_commission_lines_tenant_invoice", "tenant_id", "invoice_id"),
         Index("ix_commission_lines_tenant_business_status", "tenant_id", "business_id", "status"),
+        Index(
+            "ix_commission_lines_netted_payout",
+            "netted_payout_id",
+            postgresql_where=text("netted_payout_id IS NOT NULL"),
+        ),
         CheckConstraint("amount >= 0", name="amount_non_negative"),
         CheckConstraint("rate_pct >= 0", name="rate_non_negative"),
     )
@@ -171,6 +176,11 @@ class CommissionLineRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
         UUID(as_uuid=True), ForeignKey("invoices.id"), nullable=True
     )
     accrued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: The payout this line was deducted from. A netted line is collected; the
+    #: invoice lists it under "already settled" and never charges it again.
+    netted_payout_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("payouts.id"), nullable=True
+    )
 
 
 class InvoiceRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
@@ -186,6 +196,10 @@ class InvoiceRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
         Index("ix_invoices_status_due", "status", "due_at"),
         CheckConstraint("period_end > period_start", name="period_end_after_start"),
         CheckConstraint("total_amount >= 0", name="total_non_negative"),
+        CheckConstraint(
+            "credit_brought_amount >= 0 AND credit_carried_amount >= 0",
+            name="credits_non_negative",
+        ),
     )
 
     business_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
@@ -212,8 +226,27 @@ class InvoiceRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
         _MONEY, nullable=False, default=Decimal("0.00")
     )
     vat_amount: Mapped[Decimal] = mapped_column(_MONEY, nullable=False, default=Decimal("0.00"))
+    #: What is due: charges + VAT - already settled - credit brought forward.
     total_amount: Mapped[Decimal] = mapped_column(_MONEY, nullable=False, default=Decimal("0.00"))
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="SAR")
+
+    #: Commission (net, may be negative) and processing fees already deducted
+    #: from this month's payouts, listed with their VAT, then taken back off.
+    settled_commission_amount: Mapped[Decimal] = mapped_column(
+        _MONEY, nullable=False, default=Decimal("0.00"), server_default="0"
+    )
+    settled_processing_amount: Mapped[Decimal] = mapped_column(
+        _MONEY, nullable=False, default=Decimal("0.00"), server_default="0"
+    )
+    already_settled_amount: Mapped[Decimal] = mapped_column(
+        _MONEY, nullable=False, default=Decimal("0.00"), server_default="0"
+    )
+    credit_brought_amount: Mapped[Decimal] = mapped_column(
+        _MONEY, nullable=False, default=Decimal("0.00"), server_default="0"
+    )
+    credit_carried_amount: Mapped[Decimal] = mapped_column(
+        _MONEY, nullable=False, default=Decimal("0.00"), server_default="0"
+    )
 
     issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -228,7 +261,7 @@ class SubscriptionCheckoutRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedM
     """One attempt to pay for a paid plan on Moyasar's hosted page.
 
     Not a row in `payments`: those are the salon's takings, paid out to it and
-    counted as its revenue. This is what the salon pays NOVA.
+    counted as its revenue. This is what the salon pays Nuvyra.
     """
 
     __tablename__ = "subscription_checkouts"
@@ -276,6 +309,7 @@ class PayoutRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
         # job idempotent if it runs twice.
         UniqueConstraint("business_id", "payout_date", name="uq_payouts_business_date"),
         Index("ix_payouts_tenant_date", "tenant_id", "payout_date"),
+        CheckConstraint("net_amount >= 0 AND carried_out >= 0", name="net_non_negative"),
     )
 
     business_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
@@ -286,6 +320,26 @@ class PayoutRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
     commission_netted: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
     net_amount: Mapped[Decimal] = mapped_column(_MONEY, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="SAR")
+
+    #: Refunds made on `payout_date`, deducted from it (a refund after payout).
+    refunds_clawed_back: Mapped[Decimal] = mapped_column(
+        _MONEY, nullable=False, default=Decimal("0.00"), server_default="0"
+    )
+    #: Reversals of commission an earlier payout netted, paid back.
+    commission_credited: Mapped[Decimal] = mapped_column(
+        _MONEY, nullable=False, default=Decimal("0.00"), server_default="0"
+    )
+    #: The previous payout's shortfall, deducted here; and this payout's own,
+    #: for the next one. `net_amount` is never negative.
+    carried_in: Mapped[Decimal] = mapped_column(
+        _MONEY, nullable=False, default=Decimal("0.00"), server_default="0"
+    )
+    carried_out: Mapped[Decimal] = mapped_column(
+        _MONEY, nullable=False, default=Decimal("0.00"), server_default="0"
+    )
+    refund_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), nullable=False, default=list, server_default="{}"
+    )
 
     #: "Every payout references its bookings and is exportable as CSV for the
     #: business's accountant" (docs/11 section 8). An array rather than a join

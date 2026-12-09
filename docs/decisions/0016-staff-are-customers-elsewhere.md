@@ -9,7 +9,7 @@ fail-closed rule and the per-row ownership checks are unchanged.
 
 A token's `kind` is account-wide. `AuthService._issue_pair` mints STAFF for any account with a
 membership and CUSTOMER otherwise. `Principal.can_access_tenant` admits a CUSTOMER at every tenant
-(NOVA is a marketplace) but a STAFF principal only at its own. So a stylist who works at one salon
+(Nuvyra is a marketplace) but a STAFF principal only at its own. So a stylist who works at one salon
 could not book a treatment at another one: every route at that salon answered 403. The same applied
 to the marketplace assistant, which refused anyone but a CUSTOMER.
 

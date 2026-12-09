@@ -3,7 +3,7 @@
 	// The form's own stylesheet, scoped by Moyasar to `div#mysr`. Safe to import
 	// here: it is CSS, and the library itself is only loaded in the browser.
 	import 'moyasar-payment-form/dist/moyasar.css';
-	// NOVA's look on top of it (tokens, radii, focus ring, dark mode).
+	// Nuvyra's look on top of it (tokens, radii, focus ring, dark mode).
 	import './moyasar-theme.css';
 	import { onMount } from 'svelte';
 	import { toastStore } from '$lib/stores/toast.svelte.js';
@@ -18,16 +18,22 @@
 	 * Every option that matters comes from the server (`PaymentIntent.checkout`):
 	 * the invoice id binds the form to that invoice, and Moyasar refuses a
 	 * payment whose amount differs from it. Card details go from this form
-	 * straight to Moyasar with the publishable key, never through NOVA.
+	 * straight to Moyasar with the publishable key, never through Nuvyra.
 	 *
 	 * On submit Moyasar runs 3-D Secure as a full-page redirect, then sends the
 	 * payer to `callback_url` with its own `id`, `status` and `message` added.
 	 * That page asks the API to check the payment with Moyasar (`/sync`); nothing
 	 * the redirect says is trusted.
 	 *
-	 * Apple Pay, Google Pay and Samsung Pay are left off: each loads a
-	 * third-party script (blocked by the CSP in vite.config.js) and needs the
-	 * domain registered with Moyasar first.
+	 * Cards always; Apple Pay too when the server sends `apple_pay_label`
+	 * (`MOYASAR_APPLE_PAY_LABEL`). Apple Pay uses Safari's own `ApplePaySession`,
+	 * so no third-party script loads; the form asks Moyasar to validate the
+	 * merchant (`validate_merchant_url`, on `api.moyasar.com`, already in the
+	 * CSP), and the domain must be verified with Apple through the Moyasar
+	 * dashboard (`/.well-known/apple-developer-merchantid-domain-association`).
+	 * The button only appears in a browser that supports Apple Pay. An Apple Pay
+	 * payment lands on the same invoice, and `/sync` checks it like a card. STC
+	 * Pay, Google Pay and Samsung Pay are left off.
 	 *
 	 * @type {{ config: import('$lib/api/payment.js').PaymentFormConfig }}
 	 */
@@ -53,8 +59,17 @@
 					description: config.description,
 					callback_url: config.callback_url,
 					language: i18n.locale,
-					methods: ['creditcard', 'stcpay'],
+					methods: config.apple_pay_label ? ['applepay', 'creditcard'] : ['creditcard'],
 					supported_networks: ['mada', 'visa', 'mastercard'],
+					...(config.apple_pay_label
+						? {
+								apple_pay: {
+									country: 'SA',
+									label: config.apple_pay_label,
+									validate_merchant_url: 'https://api.moyasar.com/v1/applepay/initiate'
+								}
+							}
+						: {}),
 					/** @param {unknown} error */
 					on_failure: async (error) => {
 						// Moyasar's own wording, in the form's language; nothing charged.
@@ -94,7 +109,7 @@
 		<div bind:this={container} class="moyasar-form"></div>
 		<p class="flex items-center justify-center gap-1.5 text-xs text-fg-muted">
 			<Icon name="lock" class="size-3.5" />
-			{t('Secured by Moyasar. Your card details never reach NOVA.')}
+			{t('Secured by Moyasar. Your card details never reach Nuvyra.')}
 		</p>
 	</div>
 {/if}

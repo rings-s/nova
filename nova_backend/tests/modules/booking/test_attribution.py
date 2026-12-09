@@ -1,6 +1,6 @@
 """Booking attribution — the signal commission is computed from.
 
-Pure: no database, no HTTP. `BookingSource` decides whether NOVA may charge a
+Pure: no database, no HTTP. `BookingSource` decides whether Nuvyra may charge a
 salon for a booking (docs/11 sections 3, 4 and 9), and the billing module that
 will read it does not exist yet. These tests are what stop the field drifting
 back into a UI label before that module arrives.
@@ -115,7 +115,7 @@ class TestWhatACallerMayClaim:
     def test_the_default_never_bills_a_salon_by_accident(self):
         """The direction of the guess matters more than the guess.
 
-        Defaulting to `direct_link` means NOVA under-charges when it cannot
+        Defaulting to `direct_link` means Nuvyra under-charges when it cannot
         tell. Defaulting to `marketplace` would charge a salon for a customer
         it already had — the P1 in docs/11 section 3.
         """

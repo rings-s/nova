@@ -62,7 +62,7 @@ class NotificationCategory(StrEnum):
 
 #: Pre-approved WhatsApp template names. Free text is not sendable outside a
 #: 24-hour session window, and an allowlist here means a typo in a template
-#: name fails locally instead of at the BSP.
+#: name fails locally instead of at Telnyx.
 class MessageTemplate(StrEnum):
     BOOKING_CONFIRMED = "booking_confirmed"
     #: A booking made for the customer (by Sara on the phone) and not yet

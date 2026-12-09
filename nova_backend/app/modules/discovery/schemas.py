@@ -6,7 +6,7 @@ These schemas are the platform's only unauthenticated read surface, so what is
 *absent* from them is as deliberate as what is present. `tenant_id` appears
 because a customer must send it back to book. Branch phone numbers appear on a
 storefront, which is the salon's own shop window, but never in search results —
-otherwise one query returns a scrape-ready directory of every salon on NOVA,
+otherwise one query returns a scrape-ready directory of every salon on Nuvyra,
 which is the defect ADR-0007 found on the old unauthenticated `GET /tenants`.
 """
 
@@ -191,6 +191,28 @@ class PublicSlotOut(ApiSchema):
     service_id: UUID
     starts_at: datetime
     ends_at: datetime
+
+
+class PublicVisitOut(ApiSchema):
+    """One start time for a visit: a slot per service, in order, back to back.
+    Book it with `POST /tenants/{tenant_id}/bookings/visits`, passing each
+    leg's `slot_id`."""
+
+    starts_at: datetime
+    ends_at: datetime
+    legs: list[PublicSlotOut]
+
+
+class PublicVisitAvailabilityOut(ApiSchema):
+    business_id: UUID
+    tenant_id: UUID
+    location_id: UUID
+    service_ids: list[UUID]
+    duration_minutes: int
+    price: Decimal
+    currency: str
+    visits: list[PublicVisitOut] = Field(default_factory=list)
+    more_from: date | None = None
 
 
 class PublicAvailabilityOut(ApiSchema):

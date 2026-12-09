@@ -23,7 +23,7 @@ test('the server renders Arabic right-to-left when the cookie asks for it', asyn
 
 	await page.goto('/');
 	await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-	await expect(page.getByRole('heading', { level: 1 })).toContainText('كل ما يحتاجه صالونك.');
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('بإدارة راقية.');
 	await expect(page).toHaveTitle(/الحجوزات وقوائم الانتظار/);
 });
 

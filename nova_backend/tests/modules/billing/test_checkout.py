@@ -1,4 +1,4 @@
-"""Paying for a paid plan, in NOVA's checkout page or on Moyasar's hosted page.
+"""Paying for a paid plan, in Nuvyra's checkout page or on Moyasar's hosted page.
 
 Every plan starts with a free week (`trialing`) and is locked once it ends
 unpaid, until Moyasar's own record shows a payment: plan price plus 15% VAT,
@@ -120,15 +120,15 @@ async def test_a_paid_plan_waits_for_payment_and_opens_moyasar(
 
     checkout = await _checkout(client, tenant, business)
 
-    # 600 SAR plus 15% VAT, for the month it is paid in.
+    # 900 SAR plus 15% VAT, for the month it is paid in.
     assert (checkout["net_amount"], checkout["vat_amount"], checkout["total_amount"]) == (
-        "600.00",
-        "90.00",
-        "690.00",
+        "900.00",
+        "135.00",
+        "1035.00",
     )
     assert checkout["redirect_url"].startswith("https://checkout.moyasar.test/")
     sent = moyasar.created[0]
-    assert sent["amount_minor"] == 69000
+    assert sent["amount_minor"] == 103500
     assert sent["success_url"] == f"{_return_url()}?checkout={checkout['id']}"
     assert sent["metadata"]["purpose"] == "subscription"
 
@@ -146,7 +146,7 @@ async def test_with_a_publishable_key_the_plan_is_paid_in_nova_own_checkout(
     form = checkout["checkout"]
     assert form["publishable_api_key"] == "pk_test_plan"
     assert form["invoice_id"] == moyasar.created[0]["id"]
-    assert (form["amount"], form["currency"]) == (69000, "SAR")
+    assert (form["amount"], form["currency"]) == (103500, "SAR")
     assert form["callback_url"] == f"{_return_url()}?checkout={checkout['id']}"
 
 
@@ -174,7 +174,7 @@ async def test_the_owners_return_activates_the_plan_once_moyasar_says_it_is_paid
     assert (await client.post(sync)).json()["status"] == "pending"
     assert (await _subscription(client, tenant, business))["status"] == "trialing"
 
-    moyasar.pay(moyasar.created[0]["id"], amount_minor=69000)
+    moyasar.pay(moyasar.created[0]["id"], amount_minor=103500)
     synced = await client.post(sync)
 
     assert synced.json()["status"] == "paid"
@@ -201,7 +201,7 @@ async def test_the_webhook_activates_the_plan_independently(
     tenant, business, _ = await _studio(client, tenant_factory, business_factory)
     await _checkout(client, tenant, business)
     invoice_id = moyasar.created[0]["id"]
-    payment_id = moyasar.pay(invoice_id, amount_minor=69000)
+    payment_id = moyasar.pay(invoice_id, amount_minor=103500)
 
     delivered = await client.post(
         "/api/v1/webhooks/moyasar",
@@ -245,7 +245,7 @@ async def test_nothing_to_pay_on_a_plan_already_paid_for(
 ) -> None:
     tenant, business, _ = await _studio(client, tenant_factory, business_factory)
     checkout = await _checkout(client, tenant, business)
-    moyasar.pay(moyasar.created[0]["id"], amount_minor=69000)
+    moyasar.pay(moyasar.created[0]["id"], amount_minor=103500)
     await client.post(f"{_billing(tenant)}/checkouts/{checkout['id']}/sync")
 
     response = await client.post(
@@ -277,7 +277,7 @@ async def test_choosing_a_plan_starts_a_free_week(
 async def test_solo_is_a_paid_plan_now(
     client: AsyncClient, moyasar, tenant_factory, business_factory
 ) -> None:
-    """400 SAR a month plus 15% VAT, paid before it applies."""
+    """700 SAR a month plus 15% VAT, paid before it applies."""
     tenant = await tenant_factory()
     business = await business_factory(tenant)
     subscribed = await client.post(
@@ -288,9 +288,9 @@ async def test_solo_is_a_paid_plan_now(
     checkout = await _checkout(client, tenant, business)
 
     assert (checkout["net_amount"], checkout["vat_amount"], checkout["total_amount"]) == (
-        "400.00",
-        "60.00",
-        "460.00",
+        "700.00",
+        "105.00",
+        "805.00",
     )
 
 
@@ -313,7 +313,7 @@ async def test_a_month_paid_up_front_is_not_charged_again_at_the_monthly_close(
 ) -> None:
     tenant, business, _ = await _studio(client, tenant_factory, business_factory)
     checkout = await _checkout(client, tenant, business)
-    moyasar.pay(moyasar.created[0]["id"], amount_minor=69000)
+    moyasar.pay(moyasar.created[0]["id"], amount_minor=103500)
     await client.post(f"{_billing(tenant)}/checkouts/{checkout['id']}/sync")
 
     billing = build_billing_service(db_session, tenant.id, gateway=moyasar)

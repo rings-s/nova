@@ -6,7 +6,7 @@ import { json } from '@sveltejs/kit';
 // `vite dev`: a production server answers 404 and the API is expected behind a
 // reverse proxy on the same origin, or at PUBLIC_API_BASE_URL.
 
-// In-memory mock database for NOVA platform
+// In-memory mock database for Nuvyra platform
 const nowIso = new Date().toISOString();
 
 const mockData = {
@@ -253,7 +253,7 @@ const mockData = {
 			tenant_id: 'tenant-1',
 			user_id: 'user-1',
 			email: 'admin@nova.sa',
-			full_name: 'Nova Admin',
+			full_name: 'Nuvyra Admin',
 			role: 'owner',
 			is_active: true,
 			created_at: '2026-01-15T09:00:00Z',
@@ -263,8 +263,8 @@ const mockData = {
 	plans: [
 		{
 			tier: 'solo',
-			monthly_price: '400.00',
-			annual_price: '4000.00',
+			monthly_price: '700.00',
+			annual_price: '7000.00',
 			currency: 'SAR',
 			new_client_commission_pct: '12.0',
 			repeat_commission_pct: '0.0',
@@ -276,8 +276,8 @@ const mockData = {
 		},
 		{
 			tier: 'studio',
-			monthly_price: '600.00',
-			annual_price: '6000.00',
+			monthly_price: '900.00',
+			annual_price: '9000.00',
 			currency: 'SAR',
 			new_client_commission_pct: '10.0',
 			repeat_commission_pct: '0.0',
@@ -297,8 +297,8 @@ const mockData = {
 		},
 		{
 			tier: 'chain',
-			monthly_price: '1200.00',
-			annual_price: '12000.00',
+			monthly_price: '1500.00',
+			annual_price: '15000.00',
 			currency: 'SAR',
 			new_client_commission_pct: '8.0',
 			repeat_commission_pct: '0.0',
@@ -1074,7 +1074,7 @@ async function handleRequest(request, params, url, method) {
 						{
 							week_start: '2026-09-20',
 							value: '13500.00',
-							lower: '12000.00',
+							lower: '15000.00',
 							upper: '15000.00',
 							is_forecast: true
 						},
@@ -1207,7 +1207,7 @@ async function handleRequest(request, params, url, method) {
 				return json({
 					session_id: body?.session_id || 'sess-1',
 					agent: query.agent || 'concierge_agent',
-					reply: `مرحباً بك! أنا مساعد NOVA الذكي. يسعدني مساعدتك في استفسارك بخصوص: "${userMsg}". جميع خدماتنا وحجوزاتنا جاهزة لك!`,
+					reply: `مرحباً بك! أنا مساعد Nuvyra الذكي. يسعدني مساعدتك في استفسارك بخصوص: "${userMsg}". جميع خدماتنا وحجوزاتنا جاهزة لك!`,
 					suggested_actions: ['View availability', 'Check top services', 'Review queue status'],
 					requires_human_handoff: false,
 					follow_up_opened: false,

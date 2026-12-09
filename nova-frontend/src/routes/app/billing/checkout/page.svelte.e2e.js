@@ -45,7 +45,7 @@ const CHECKOUT = {
 		invoice_id: 'inv_1',
 		amount: 22885,
 		currency: 'SAR',
-		description: 'NOVA studio plan',
+		description: 'Nuvyra studio plan',
 		callback_url: 'http://localhost:5173/app/billing?checkout=checkout-1'
 	}
 };
@@ -138,7 +138,7 @@ async function signIn(page, options = {}) {
 
 test.use({ viewport: { width: 1280, height: 900 } });
 
-test('the plan is paid in NOVA’s own checkout, with what is bought spelled out', async ({
+test('the plan is paid in Nuvyra’s own checkout, with what is bought spelled out', async ({
 	page
 }) => {
 	await signIn(page);
@@ -151,7 +151,7 @@ test('the plan is paid in NOVA’s own checkout, with what is bought spelled out
 	await expect(page.getByText('SAR 228.85')).toBeVisible();
 	await expect(page.getByText('AI business insights')).toBeVisible();
 	await expect(page.getByText('Payment details')).toBeVisible();
-	// Moyasar's form renders into NOVA's themed wrapper, on this page.
+	// Moyasar's form renders into Nuvyra's themed wrapper, on this page.
 	await expect(page.locator('.nova-pay')).toBeVisible();
 	expect(page.url()).toContain('/app/billing/checkout');
 });

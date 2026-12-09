@@ -17,7 +17,7 @@
 			label: m('Smart scheduling'),
 			title: m('Appointments that never collide.'),
 			body: m(
-				'NOVA calculates availability across providers, services and branches in real time. A slot is temporarily reserved the moment checkout begins, preventing double bookings before they happen.'
+				'Nuvyra calculates availability across providers, services and branches in real time. A slot is temporarily reserved the moment checkout begins, preventing double bookings before they happen.'
 			),
 			points: [
 				m('Per-provider schedules and skills'),
@@ -59,11 +59,11 @@
 			label: m('Payments'),
 			title: m('Protect every appointment.'),
 			body: m(
-				'Require a configurable deposit before confirming a booking. Payments are securely processed through Moyasar while NOVA keeps your booking state synchronized.'
+				'Require a configurable deposit before confirming a booking. Payments are processed securely while Nuvyra keeps your booking state synchronized.'
 			),
 			points: [
 				m('Configurable deposit percentage'),
-				m('Moyasar payment processing'),
+				m('Secure payment processing'),
 				m('Clear payment state per booking')
 			]
 		},
@@ -73,7 +73,7 @@
 			label: m('Discovery'),
 			title: m('Give your business another front door.'),
 			body: m(
-				'Businesses can opt into the NOVA marketplace and become discoverable by customers searching for services, locations and availability.'
+				'Businesses can opt into the Nuvyra marketplace and become discoverable by customers searching for services, locations and availability.'
 			),
 			points: [
 				m('Search by city and service'),
@@ -87,7 +87,7 @@
 			label: m('Intelligence'),
 			title: m('Ask your business anything.'),
 			body: m(
-				'The NOVA assistant lets staff interact with operational data using natural language. Responses are grounded in real tool results instead of invented numbers.'
+				'The Nuvyra assistant lets staff interact with operational data using natural language. Responses are grounded in real tool results instead of invented numbers.'
 			),
 			points: [
 				m('Grounded in your business data'),
@@ -101,7 +101,7 @@
 			label: m('Local by design'),
 			title: m('Built for Arabic and English from day one.'),
 			body: m(
-				'Every important business record can carry Arabic and English values from its first creation. NOVA is designed around the operational reality of businesses in the region.'
+				'Every important business record can carry Arabic and English values from its first creation. Nuvyra is designed around the operational reality of businesses in the region.'
 			),
 			points: [
 				m('Arabic and English records'),
@@ -121,7 +121,7 @@
 </script>
 
 <svelte:head>
-	<title>{t('Features')} — NOVA</title>
+	<title>{t('Features')} — Nuvyra</title>
 	<meta
 		name="description"
 		content={t('Booking, queues, payments, messaging and business intelligence in one platform.')}
@@ -132,19 +132,12 @@
 <section class="relative isolate overflow-hidden border-b border-line">
 	<GradientBlob variant="hero" />
 	<Container size="lg" class="py-20 text-center sm:py-28">
-		<p
-			class="inline-flex items-center gap-2 rounded-full border border-line bg-surface/80 px-3 py-1 text-xs font-medium text-fg-secondary backdrop-blur"
-		>
-			<span class="size-1.5 rounded-full bg-brand-500"></span>
-			{t('The NOVA platform')}
+		<p class="font-label text-xs tracking-[0.04em] text-fg-muted uppercase">
+			{t('The Nuvyra platform')}
 		</p>
-		<h1 class="mx-auto mt-6 max-w-4xl text-display-2xl font-semibold tracking-tight text-fg">
+		<h1 class="mx-auto mt-6 max-w-4xl text-display-2xl text-fg">
 			{t('One operating system for')}
-			<span
-				class="text-transparent"
-				style="background-image: var(--gradient-ink); -webkit-background-clip: text; background-clip: text;"
-				>{t('your front desk.')}</span
-			>
+			<span>{t('your front desk.')}</span>
 		</h1>
 		<p class="mx-auto mt-6 max-w-2xl text-body-lg text-fg-muted">
 			{t(
@@ -184,7 +177,7 @@
 {#snippet visual(/** @type {string} */ number)}
 	{#if number === '01'}
 		<div class="space-y-3">
-			<p class="text-xs font-semibold tracking-wider text-fg-subtle uppercase">
+			<p class="font-label text-xs tracking-[0.04em] text-fg-muted uppercase">
 				{t('Tuesday · Morning')}
 			</p>
 			<div class="grid grid-cols-3 gap-2">
@@ -258,7 +251,7 @@
 				{t('Pay with Apple Pay')}
 			</div>
 			<p class="mt-2 text-center text-[11px] text-fg-muted">
-				{t('Mada · Visa · Mastercard via Moyasar')}
+				{t('Mada · Visa · Mastercard')}
 			</p>
 		</div>
 	{:else if number === '05'}
@@ -324,7 +317,7 @@
 						<span class="h-px w-8 bg-line-strong" aria-hidden="true"></span>
 						<span class="text-fg-muted">{t(section.label)}</span>
 					</p>
-					<h2 class="mt-5 max-w-xl text-display-lg font-semibold tracking-tight text-fg">
+					<h2 class="mt-5 max-w-xl text-display-lg text-fg">
 						{t(section.title)}
 					</h2>
 					<p class="mt-5 max-w-xl text-body-lg text-fg-muted">{t(section.body)}</p>
@@ -343,11 +336,9 @@
 				</div>
 
 				<div class={i % 2 === 1 ? 'lg:order-1' : ''} aria-hidden="true">
-					<div
-						class="rounded-panel border border-line bg-surface/70 p-2 shadow-raised backdrop-blur"
-					>
+					<div class="rounded-card bg-surface-muted/60 p-2">
 						<div
-							class="relative overflow-hidden rounded-[calc(var(--radius-panel)-0.5rem)] bg-surface-sunken p-6 sm:p-10"
+							class="relative overflow-hidden rounded-[calc(var(--radius-card)-0.25rem)] bg-surface-sunken p-6 sm:p-10"
 						>
 							<div class="mb-6 flex items-center gap-3">
 								<span
@@ -366,25 +357,20 @@
 	</Section>
 {/each}
 
-<Section
-	tone="dark"
-	padding="tight"
-	class="mx-4 my-16 rounded-panel sm:mx-6 lg:mx-auto lg:max-w-7xl"
->
-	<GradientBlob variant="corner" />
+<Section tone="dark" padding="band">
 	<Container size="md" class="relative py-8 text-center sm:py-12">
-		<h2 class="text-display-lg font-semibold tracking-tight text-white">
+		<h2 class="text-display-xl tracking-[-0.03em] text-reverse">
 			{t('Your next customer is already looking.')}
 		</h2>
-		<p class="mx-auto mt-4 max-w-xl text-body-lg text-white/80">
+		<p class="mx-auto mt-4 max-w-xl text-body-lg text-silver">
 			{t('Give them a faster way to discover your business, book a service and stay connected.')}
 		</p>
 		<div class="mt-8 flex justify-center">
-			<Button size="lg" variant="inverse" href={`${resolve('/register')}?as=business`}>
-				{t('Start with NOVA')}
+			<Button size="lg" href={`${resolve('/register')}?as=business`}>
+				{t('Start with Nuvyra')}
 				<Icon name="arrow-right" class="size-4 rtl:rotate-180" />
 			</Button>
 		</div>
-		<p class="mt-5 text-xs text-white/60">{t('No credit card required · Set up in minutes')}</p>
+		<p class="mt-5 text-xs text-silver/80">{t('No credit card required · Set up in minutes')}</p>
 	</Container>
 </Section>

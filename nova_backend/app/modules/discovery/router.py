@@ -4,13 +4,13 @@ Layer rule: may import schemas, service, dependencies.
 Must not import models or repositories, and must contain no business rules.
 
 Every route here is unauthenticated, which makes this file the platform's
-attack surface in a way no other router is. ADR-0006 established that NOVA
+attack surface in a way no other router is. ADR-0006 established that Nuvyra
 fails closed and that every endpoint requires a bearer token; ADR-0010 carves
 out this one exception, because a marketplace a customer must log in to browse
 is not a marketplace. The exception is paid for in four ways:
 
   - Read-only. The single write is `POST /referrals`, which creates a row about
-    NOVA's own behaviour and touches nothing a business owns.
+    Nuvyra's own behaviour and touches nothing a business owns.
   - Published rows only, enforced twice — in the query predicates and again in
     Postgres RLS (`app.discovery_mode`), which is SELECT-only.
   - Every route is IP rate-limited, since there is no principal to limit by.
@@ -21,6 +21,7 @@ is not a marketplace. The exception is paid for in four ways:
 
 import time
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -61,6 +62,8 @@ from app.modules.discovery.schemas import (
     PublicAvailabilityOut,
     PublicPhotoOut,
     PublicSlotOut,
+    PublicVisitAvailabilityOut,
+    PublicVisitOut,
     ReferralOut,
     StorefrontLocationOut,
     StorefrontOut,
@@ -89,7 +92,7 @@ async def _availability_reader(session: AsyncSession, tenant_id: UUID) -> Bookin
     return build_booking_service(session, tenant_id)
 
 
-# Not nested under a tenant — the one router in NOVA that is not, because the
+# Not nested under a tenant — the one router in Nuvyra that is not, because the
 # customer has not chosen a tenant yet and choosing one is what this does.
 router = APIRouter(prefix="/discovery", tags=["discovery"])
 
@@ -144,7 +147,7 @@ async def list_categories(
     service: Annotated[DiscoveryService, Depends(get_discovery_service)],
 ) -> list[CategoryOut]:
     """Every service category, by English name. Filter `GET /discovery/businesses`
-    by a category's `slug`; a salon files each service under one. Only a NOVA
+    by a category's `slug`; a salon files each service under one. Only a Nuvyra
     administrator can add or change them (`/admin/catalog/categories`)."""
     return [CategoryOut.model_validate(row) for row in await service.list_categories()]
 
@@ -375,6 +378,70 @@ async def get_public_availability(
     )
 
 
+def _public_slot(offered: Any) -> PublicSlotOut:
+    return PublicSlotOut(
+        slot_id=offered.slot.slot_id,
+        provider_id=offered.provider.id,
+        provider_name_en=offered.provider.name_en,
+        provider_name_ar=offered.provider.name_ar,
+        location_id=offered.slot.location_id,
+        service_id=offered.slot.service_id,
+        starts_at=offered.slot.starts_at,
+        ends_at=offered.slot.ends_at,
+    )
+
+
+@router.get(
+    "/businesses/{slug}/visits/availability",
+    response_model=PublicVisitAvailabilityOut,
+    dependencies=[Depends(discovery_availability_rate_limit)],
+)
+async def get_public_visit_availability(
+    slug: str,
+    service_ids: Annotated[list[UUID], Query(min_length=2, max_length=4)],
+    date_from: Annotated[datetime, Query()],
+    date_to: Annotated[datetime, Query()],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    discovery: Annotated[DiscoveryService, Depends(get_discovery_service)],
+) -> PublicVisitAvailabilityOut:
+    """Start times for several services booked back to back as one visit
+    (ADR-0023), at one branch.
+
+    `service_ids` in the order they will be done, two to four. Each visit lists
+    a slot per service, each starting when the one before ends, with any
+    published provider qualified for it: the one who did the previous service
+    when they are free, so the customer can stay in one chair. Slots carry the
+    same signed `slot_id` as single-service availability. Rate-limited and
+    capped like it, the cap counted in visits.
+    """
+    availability = await discovery.public_visit_availability(
+        slug,
+        service_ids,
+        date_from=date_from,
+        date_to=date_to,
+        availability_reader=lambda tenant_id: _availability_reader(session, tenant_id),
+    )
+    services = availability.services
+    return PublicVisitAvailabilityOut(
+        business_id=availability.business.id,
+        tenant_id=availability.business.tenant_id,
+        location_id=services[0].location_id,
+        service_ids=[service.id for service in services],
+        duration_minutes=sum(service.duration_minutes for service in services),
+        price=sum((service.price for service in services), Decimal("0")),
+        currency=services[0].currency,
+        visits=[
+            PublicVisitOut(
+                starts_at=visit.legs[0].slot.starts_at,
+                ends_at=visit.legs[-1].slot.ends_at,
+                legs=[_public_slot(leg) for leg in visit.legs],
+            )
+            for visit in availability.visits
+        ],
+        more_from=availability.more_from,
+    )
+
+
 @router.post(
     "/businesses/{slug}/referrals",
     response_model=ReferralOut,
@@ -386,15 +453,15 @@ async def record_referral(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     service: Annotated[DiscoveryService, Depends(get_discovery_service)],
 ) -> ReferralOut:
-    """Records that NOVA sent this customer to this storefront.
+    """Records that Nuvyra sent this customer to this storefront.
 
     Called by the marketplace client when a customer opens a listing. The token
     it returns is what later makes their booking `marketplace` rather than
     `direct_link` — the writer ADR-0008 deferred until this surface existed.
 
     A POST, not a GET, because it writes; and the only write on this router.
-    Note that it is genuinely NOVA's own record — nothing a business owns is
-    created or changed, so an abusive caller can inflate NOVA's click counts
+    Note that it is genuinely Nuvyra's own record — nothing a business owns is
+    created or changed, so an abusive caller can inflate Nuvyra's click counts
     and nothing else. Whether a click ever becomes money is decided later, by a
     completed booking and billing's own first-booking index.
     """

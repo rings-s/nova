@@ -30,6 +30,8 @@ import { newIdempotencyKey } from '../utils/idempotency.js';
  * @property {BookingSource} source
  * @property {string|null} cancellation_reason
  * @property {string|null} notes
+ * @property {string|null} [visit_id] Shared by the legs of a multi-service visit (ADR-0023).
+ * @property {number|null} [visit_position] The leg's place in its visit, from 0.
  */
 
 /**
@@ -153,6 +155,54 @@ export function addScheduleException(
 }
 
 // --- Bookings ----------------------------------------------------------------
+
+/**
+ * @typedef {Object} Visit
+ * @property {string} visit_id
+ * @property {string} starts_at
+ * @property {string} ends_at
+ * @property {string} price The legs' prices together.
+ * @property {string} currency
+ * @property {Booking[]} bookings The legs, in order.
+ */
+
+/**
+ * Books several services back to back as one visit (ADR-0023): every leg or
+ * none. One payment, from any leg's id, pays for the whole visit.
+ * @param {string} tenantId
+ * @param {{ locationId: string, legs: { serviceId: string, providerId: string, startsAt: string,
+ *   slotId?: string|null }[], referralToken?: string|null, notes?: string|null,
+ *   idempotencyKey?: string }} params
+ * @returns {Promise<Visit>}
+ */
+export function createVisit(
+	tenantId,
+	{ locationId, legs, referralToken = null, notes = null, idempotencyKey = newIdempotencyKey() }
+) {
+	return http.post(
+		tenantPath(tenantId, '/bookings/visits'),
+		{
+			location_id: locationId,
+			legs: legs.map((leg) => ({
+				service_id: leg.serviceId,
+				provider_id: leg.providerId,
+				starts_at: leg.startsAt,
+				slot_id: leg.slotId ?? null
+			})),
+			referral_token: referralToken,
+			notes
+		},
+		{ idempotencyKey }
+	);
+}
+
+/**
+ * @param {string} tenantId @param {string} visitId @param {{ reason?: string|null }} [params]
+ * @returns {Promise<Visit>}
+ */
+export function cancelVisit(tenantId, visitId, { reason = null } = {}) {
+	return http.post(tenantPath(tenantId, `/bookings/visits/${visitId}/cancel`), { reason });
+}
 
 /**
  * Creates a booking. Idempotency-keyed automatically — a customer on a flaky

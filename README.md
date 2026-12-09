@@ -1,10 +1,10 @@
-# NOVA
+# Nuvyra
 
 > Booking, walk-in queues, deposits and WhatsApp messaging for salons, spas and wellness
 > businesses in the GCC, with a marketplace where customers find them.
 
 A salon in Riyadh usually runs its day across a paper book, a WhatsApp chat and a card terminal.
-NOVA puts that day in one place: customers find the salon on the marketplace or its own booking
+Nuvyra puts that day in one place: customers find the salon on the marketplace or its own booking
 link, book a slot or join the walk-in queue, pay a deposit, and check in with a QR ticket. The
 salon runs its calendar, queue, team and money from one dashboard, in English or Arabic.
 
@@ -70,7 +70,7 @@ module's `__init__.py` says what it owns and what other modules may use.
 | `queue`        | Walk-in queues, QR tickets, check-in                                                       |
 | `review`       | Verified 1–5 ratings of completed visits                                                   |
 | `payment`      | Deposits through Moyasar checkout, refunds                                                 |
-| `billing`      | What salons pay NOVA: plans, commission, invoices, payouts, dunning                        |
+| `billing`      | What salons pay Nuvyra: plans, commission, invoices, payouts, dunning                        |
 | `analytics`    | Owner reports and charts, read from other modules (owns no tables)                         |
 | `notification` | WhatsApp messages, gated on consent and quiet hours                                        |
 | `ai_agents`    | Optional assistants for customers and owners; they call services, never the database       |

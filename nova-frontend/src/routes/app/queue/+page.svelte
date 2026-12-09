@@ -323,7 +323,7 @@
 	}
 </script>
 
-<svelte:head><title>{t('Queue')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Queue')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Operate')}

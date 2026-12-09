@@ -200,6 +200,24 @@ class ConfirmPhoneVerificationRequest(ApiSchema):
     token: str = Field(min_length=1, max_length=4096)
 
 
+class ForgotPasswordRequest(ApiSchema):
+    email: str = Field(max_length=255)
+    #: The web app's language (`ar` or `en`), for the email's wording.
+    locale: str | None = Field(default=None, max_length=16)
+
+    @field_validator("email")
+    @classmethod
+    def _normalise_email(cls, value: str) -> str:
+        return validate_email(value)
+
+
+class ResetPasswordRequest(ApiSchema):
+    #: The token from the emailed link (`?token=`).
+    token: str = Field(min_length=1, max_length=4096)
+    password: str = Field(min_length=12, max_length=200)
+    locale: str | None = Field(default=None, max_length=16)
+
+
 class TokenOut(ApiSchema):
     access_token: str
     #: None when it was set as the httpOnly refresh cookie instead.
@@ -208,10 +226,66 @@ class TokenOut(ApiSchema):
     expires_in: int
 
 
+class MfaRequiredOut(ApiSchema):
+    """The password was right; finish with `POST /auth/login/totp`."""
+
+    mfa_required: bool = True
+    mfa_token: str
+    expires_in: int
+
+
+class TotpLoginRequest(ApiSchema):
+    mfa_token: str = Field(min_length=1, max_length=4096)
+    #: The 6-digit code from the authenticator app, or else a recovery code.
+    code: str | None = Field(default=None, max_length=12)
+    recovery_code: str | None = Field(default=None, max_length=32)
+    refresh_cookie: bool = False
+
+
+class TotpStatusOut(ApiSchema):
+    enabled: bool
+    recovery_codes_left: int
+    #: This account must turn it on before managing a business (owner, manager
+    #: or superuser).
+    required: bool
+
+
+class TotpSetupOut(ApiSchema):
+    #: For typing into the app by hand. Shown once; never stored.
+    secret: str
+    #: Show as a QR code.
+    otpauth_uri: str
+
+
+class TotpCodeRequest(ApiSchema):
+    code: str = Field(min_length=6, max_length=12)
+    refresh_cookie: bool = False
+
+
+class TotpEnabledOut(ApiSchema):
+    #: Shown once. Each signs in once in place of a code.
+    recovery_codes: list[str]
+    #: Earlier tokens are revoked; carry on with these.
+    tokens: TokenOut
+
+
+class RecoveryCodesOut(ApiSchema):
+    recovery_codes: list[str]
+
+
+class DisableTotpRequest(ApiSchema):
+    password: str = Field(max_length=200)
+    code: str | None = Field(default=None, max_length=12)
+    recovery_code: str | None = Field(default=None, max_length=32)
+
+
 class UserOut(ApiSchema):
     id: str
     email: str
     full_name: str
-    #: A NOVA administrator (`User.is_superuser`). Tells the web app to show
+    #: A Nuvyra administrator (`User.is_superuser`). Tells the web app to show
     #: the admin pages; every admin route checks it for itself.
     is_superuser: bool = False
+    totp_enabled: bool = False
+    #: Two-factor sign-in must be turned on before any business route answers.
+    mfa_required: bool = False

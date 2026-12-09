@@ -17,7 +17,7 @@
 	 * }}
 	 */
 	let {
-		value = $bindable(''),
+		value = $bindable(),
 		type = 'text',
 		label = null,
 		placeholder = null,

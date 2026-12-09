@@ -146,7 +146,7 @@
 </script>
 
 <svelte:head
-	><title>{humanize(table)} · {id.slice(0, 8)} — {t('NOVA administration')}</title></svelte:head
+	><title>{humanize(table)} · {id.slice(0, 8)} — {t('Nuvyra administration')}</title></svelte:head
 >
 
 <a
@@ -156,7 +156,7 @@
 	<Icon name="chevron-left" class="size-4 rtl:rotate-180" />
 	{humanize(table)}
 </a>
-<PageHeader eyebrow={t('NOVA administration')} title={humanize(table)} subtitle={id} />
+<PageHeader eyebrow={t('Nuvyra administration')} title={humanize(table)} subtitle={id} />
 
 {#if error}
 	<Alert tone="error" class="mt-6">{error}</Alert>
@@ -322,7 +322,7 @@
 	open={pending !== null}
 	title={pending ? t(pending.label) : null}
 	description={t(
-		'This runs as NOVA support, through the same rules the business would follow, and is recorded in the audit log.'
+		'This runs as Nuvyra support, through the same rules the business would follow, and is recorded in the audit log.'
 	)}
 	onclose={() => (pending = null)}
 >

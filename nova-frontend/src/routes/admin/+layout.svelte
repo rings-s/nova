@@ -1,7 +1,7 @@
 <script>
 	import { t } from '$lib/i18n/index.svelte.js';
 	/**
-	 * The platform console's shell, for NOVA administrators (`users.is_superuser`,
+	 * The platform console's shell, for Nuvyra administrators (`users.is_superuser`,
 	 * granted with `make superuser`). A sidebar of every table, grouped by the
 	 * module that owns it; the pages below browse them.
 	 *
@@ -57,15 +57,15 @@
 	}
 </script>
 
-<svelte:head><title>{t('NOVA administration')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Nuvyra administration')} — Nuvyra</title></svelte:head>
 
 {#if consoleState.status === 'loading'}
 	<div class="flex justify-center py-24"><Spinner /></div>
 {:else if consoleState.status === 'denied'}
 	<EmptyState
 		class="mx-auto my-24 max-w-md px-4"
-		title={t('Only NOVA administrators can open this page')}
-		description={t('Ask a NOVA administrator if you need access.')}
+		title={t('Only Nuvyra administrators can open this page')}
+		description={t('Ask a Nuvyra administrator if you need access.')}
 	>
 		{#snippet icon()}<Icon name="shield-check" class="size-6" />{/snippet}
 	</EmptyState>
@@ -77,7 +77,7 @@
 			>
 				<div class="border-b border-line px-4 py-4">
 					<p class="text-xs font-semibold tracking-wider text-accent uppercase">
-						{t('NOVA administration')}
+						{t('Nuvyra administration')}
 					</p>
 					<p class="mt-1 text-xs text-fg-subtle">{t('Platform')}</p>
 					<nav class="mt-4 flex flex-col gap-1">

@@ -127,7 +127,7 @@ class Plan(BaseModel):
     max_locations: int | None = None
     whatsapp_reminders_per_month: int | None = None
 
-    #: Chain is priced "1,200 SAR / month per location" (and its yearly price
+    #: Chain is priced "1,500 SAR / month per location" (and its yearly price
     #: per location too); the others are flat.
     priced_per_location: bool = False
     contract_months: int = 0
@@ -160,9 +160,9 @@ class Plan(BaseModel):
 PLANS: dict[PlanTier, Plan] = {
     PlanTier.SOLO: Plan(
         tier=PlanTier.SOLO,
-        monthly_price=Decimal("400.00"),
+        monthly_price=Decimal("700.00"),
         # Two months free, like every paid plan.
-        annual_price=Decimal("4000.00"),
+        annual_price=Decimal("7000.00"),
         new_client_commission_pct=Decimal("35.00"),
         max_seats=1,
         max_locations=1,
@@ -177,9 +177,9 @@ PLANS: dict[PlanTier, Plan] = {
     ),
     PlanTier.STUDIO: Plan(
         tier=PlanTier.STUDIO,
-        monthly_price=Decimal("600.00"),
+        monthly_price=Decimal("900.00"),
         # Two months free, per docs/11 section 2.
-        annual_price=Decimal("6000.00"),
+        annual_price=Decimal("9000.00"),
         new_client_commission_pct=Decimal("30.00"),
         max_seats=None,
         max_locations=1,
@@ -198,9 +198,9 @@ PLANS: dict[PlanTier, Plan] = {
     ),
     PlanTier.CHAIN: Plan(
         tier=PlanTier.CHAIN,
-        monthly_price=Decimal("1200.00"),
+        monthly_price=Decimal("1500.00"),
         # Per location, like the monthly price: two months free, as on Studio.
-        annual_price=Decimal("12000.00"),
+        annual_price=Decimal("15000.00"),
         new_client_commission_pct=Decimal("25.00"),
         max_seats=None,
         max_locations=None,
@@ -323,6 +323,15 @@ class LineAlreadyInvoicedError(ConflictError):
         super().__init__("A line already closed into an issued invoice cannot be re-rated.")
 
 
+class LineAlreadyNettedError(ConflictError):
+    """A commission line already taken out of a payout cannot be charged again."""
+
+    code = "commission_line_already_netted"
+
+    def __init__(self) -> None:
+        super().__init__("This commission was already deducted from a payout.")
+
+
 # --- commission ------------------------------------------------------------
 
 
@@ -343,7 +352,7 @@ def classify_commission(
         walk-in queue is free even on the customer's first ever visit.
       - rule 2 next: a later booking by a customer the business already has is
         free regardless of channel, forever.
-      - rule 1 last, as the only remaining case: NOVA introduced this customer
+      - rule 1 last, as the only remaining case: Nuvyra introduced this customer
         through the marketplace and this is their first booking here.
 
     `is_first_booking_with_business` is answered by a UNIQUE index, not a
@@ -420,6 +429,14 @@ class CommissionLine:
     reverses_line_id: UUID | None = None
     invoice_id: UUID | None = None
     accrued_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    #: The payout this line was deducted from (docs/11 section 8). A netted line
+    #: is never charged on an invoice again: the invoice only *lists* it, with
+    #: its VAT, under the charges already settled.
+    netted_payout_id: UUID | None = None
+
+    @property
+    def is_netted(self) -> bool:
+        return self.netted_payout_id is not None
 
     @property
     def signed_amount(self) -> Decimal:
@@ -428,7 +445,7 @@ class CommissionLine:
 
     @property
     def is_billable(self) -> bool:
-        """Whether this line is money NOVA is still owed.
+        """Whether this line is money Nuvyra is still owed.
 
         `reversed` matters as much as the class does: the payout job nets
         billable commission out of the salon's takings, and deducting a
@@ -451,6 +468,20 @@ class CommissionLine:
             raise LineAlreadyInvoicedError()
         self.invoice_id = invoice_id
         self.status = CommissionLineStatus.INVOICED
+
+    def net_into_payout(self, payout_id: UUID) -> None:
+        """Deducts this line from a payout, once.
+
+        Each line is collected exactly one way: netted from a payout, or charged
+        on the monthly invoice. A line already invoiced was charged there, so a
+        later payout must not take it again; a line already netted must not be
+        taken twice.
+        """
+        if self.status is CommissionLineStatus.INVOICED:
+            raise LineAlreadyInvoicedError()
+        if self.is_netted:
+            raise LineAlreadyNettedError()
+        self.netted_payout_id = payout_id
 
 
 def build_commission_line(
@@ -690,7 +721,7 @@ class Subscription:
 
         This is the ONLY thing non-payment does. The calendar, the queue,
         existing bookings, tickets and check-ins keep working — docs/11 is
-        explicit that NOVA removes its own marketing, never the salon's
+        explicit that Nuvyra removes its own marketing, never the salon's
         operations.
         """
         self.marketplace_listing_hidden = True
@@ -731,7 +762,7 @@ class SubscriptionCheckout:
 
     Kept apart from the `payment` module's payments on purpose: those are the
     salon's own takings, paid out to it daily and counted in its revenue. This
-    is money the salon pays NOVA. It covers the months from `covers_from` up to
+    is money the salon pays Nuvyra. It covers the months from `covers_from` up to
     (not including) `covers_until`, so the monthly close does not charge the
     subscription again for them.
     """
@@ -777,7 +808,7 @@ def checkout_for(
     """Prices the payment that activates `subscription`'s chosen plan.
 
     It covers the month it is paid in, or twelve months from then for an
-    annual plan, whole calendar months like every NOVA invoice.
+    annual plan, whole calendar months like every Nuvyra invoice.
     """
     net = subscription.first_payment()
     start = BillingPeriod.month_containing(today)
@@ -816,6 +847,17 @@ class Invoice:
     processing_amount: Decimal = Decimal("0.00")
     vat_amount: Decimal = Decimal("0.00")
     total_amount: Decimal = Decimal("0.00")
+    #: Commission (net of credited reversals) and processing fees Nuvyra already
+    #: deducted from this month's payouts. Listed so the salon has a tax invoice
+    #: for them and VAT is charged on them; never charged again, because
+    #: `already_settled_amount` takes them back off.
+    settled_commission_amount: Decimal = Decimal("0.00")
+    settled_processing_amount: Decimal = Decimal("0.00")
+    already_settled_amount: Decimal = Decimal("0.00")
+    #: The previous invoice's `credit_carried_amount`, set against this one;
+    #: and what is still left after this month, carried to the next invoice.
+    credit_brought_amount: Decimal = Decimal("0.00")
+    credit_carried_amount: Decimal = Decimal("0.00")
     issued_at: datetime | None = None
     due_at: datetime | None = None
     paid_at: datetime | None = None
@@ -829,8 +871,15 @@ class Invoice:
 
     @property
     def net_amount(self) -> Decimal:
-        """Everything VAT is charged on."""
-        return self.subscription_amount + self.commission_amount + self.processing_amount
+        """Everything VAT is charged on: the whole of Nuvyra's supply this month,
+        including what was already deducted from payouts."""
+        return (
+            self.subscription_amount
+            + self.commission_amount
+            + self.processing_amount
+            + self.settled_commission_amount
+            + self.settled_processing_amount
+        )
 
     def set_charges(
         self,
@@ -838,34 +887,79 @@ class Invoice:
         subscription: Money,
         commission: Decimal,
         processing: Money,
+        settled_commission: Decimal = Decimal("0.00"),
+        settled_processing: Money | None = None,
+        credit_available: Money | None = None,
     ) -> None:
-        """Writes the three charge lines and derives VAT and the total.
+        """Writes the charge lines and derives VAT and the amount due.
 
         `commission` is a bare Decimal, not Money, because it is a *net* of
         accruals and reversals and can legitimately be negative — a month whose
         only activity was refunding last month's bookings owes less than
-        nothing in commission. `Money` forbids that, correctly, for an amount;
-        this is a subtotal.
+        nothing in commission. `settled_commission` is the same kind of net.
+
+            due = net + VAT(net) - already settled - credit applied
+
+        `already_settled` is the pre-VAT amount payouts already took, so only
+        its VAT is still owed. A month that comes out below zero owes nothing
+        and carries the difference forward as `credit_carried_amount`, instead
+        of issuing a negative invoice.
         """
         self.assert_mutable()
 
-        if subscription.currency != processing.currency:
+        settled_processing = settled_processing or Money(
+            amount=Decimal("0.00"), currency=subscription.currency
+        )
+        credit_available = credit_available or Money(
+            amount=Decimal("0.00"), currency=subscription.currency
+        )
+        if len({subscription.currency, processing.currency, settled_processing.currency}) != 1:
+            raise ValidationDomainError("An invoice cannot mix currencies.")
+        if credit_available.currency != subscription.currency:
             raise ValidationDomainError("An invoice cannot mix currencies.")
         self.currency = subscription.currency
 
         self.subscription_amount = to_fils(subscription.amount)
         self.commission_amount = to_fils(commission)
         self.processing_amount = to_fils(processing.amount)
+        self.settled_commission_amount = to_fils(settled_commission)
+        self.settled_processing_amount = to_fils(settled_processing.amount)
+        self.already_settled_amount = to_fils(
+            self.settled_commission_amount + self.settled_processing_amount
+        )
 
         # VAT on the net, then the total — computed in that order and stored,
         # so the document a salon downloads still adds up years later even if
         # the rate changes.
         self.vat_amount = to_fils(self.net_amount * VAT_RATE)
-        self.total_amount = to_fils(self.net_amount + self.vat_amount)
+        self.credit_brought_amount = to_fils(credit_available.amount)
+        due = self.gross_due - self.credit_brought_amount
+        self.total_amount = to_fils(max(due, Decimal("0.00")))
+        self.credit_carried_amount = to_fils(max(-due, Decimal("0.00")))
+
+    @property
+    def gross_due(self) -> Decimal:
+        """This month's charges plus VAT, less what payouts already took."""
+        return to_fils(self.net_amount + self.vat_amount - self.already_settled_amount)
+
+    @property
+    def credit_applied_amount(self) -> Decimal:
+        """How much of the credit brought forward this invoice used up."""
+        return to_fils(self.credit_brought_amount - self.credit_carried_amount + self._own_credit)
+
+    @property
+    def _own_credit(self) -> Decimal:
+        """Credit this month created by owing less than nothing on its own."""
+        return max(-self.gross_due, Decimal("0.00"))
 
     def reconciles(self) -> bool:
-        """docs/11 section 11: totals reconcile to the fils."""
-        return self.total_amount == to_fils(self.net_amount + self.vat_amount)
+        """docs/11 section 11: totals reconcile to the fils.
+
+        due - carried forward = charges + VAT - settled - credit brought
+        """
+        return to_fils(self.total_amount - self.credit_carried_amount) == to_fils(
+            self.gross_due - self.credit_brought_amount
+        )
 
     def issue(self, *, now: datetime, due_at: datetime) -> None:
         self.assert_mutable()
@@ -904,11 +998,21 @@ class Invoice:
 class Payout:
     """One day's settlement to a business (docs/11 section 8).
 
-        payout = collected - 2.5% processing - commission due
+        payout = collected
+               - 2.5% processing
+               - commission due
+               + commission credited back (refunds of commission already netted)
+               - refunds made today (clawed back)
+               - shortfall carried in from the previous payout
 
-    Commission is netted here when a prepayment exists, which is why a payout
-    references the bookings it settles: the salon's accountant has to be able
-    to tie every deduction back to an appointment.
+    `collected` is the day's captures **gross**, fixed once the day is over; a
+    refund is deducted on the day it is made, from that day's payout. A day
+    that comes out below zero pays nothing and carries the shortfall to the
+    next payout (`carried_out`), so Nuvyra is never left out of pocket for a
+    refund it made from its own gateway balance.
+
+    A payout references the bookings and refunds it settles: the salon's
+    accountant has to be able to tie every deduction back to an appointment.
     """
 
     id: UUID
@@ -920,14 +1024,40 @@ class Payout:
     commission_netted: Money
     booking_ids: list[UUID] = field(default_factory=list)
     paid_at: datetime | None = None
+    refunds_clawed_back: Money | None = None
+    commission_credited: Money | None = None
+    carried_in: Money | None = None
+    refund_ids: list[UUID] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        zero = Money(amount=Decimal("0.00"), currency=self.collected_amount.currency)
+        self.refunds_clawed_back = self.refunds_clawed_back or zero
+        self.commission_credited = self.commission_credited or zero
+        self.carried_in = self.carried_in or zero
 
     @property
-    def net_amount(self) -> Decimal:
+    def _raw_net(self) -> Decimal:
+        assert self.refunds_clawed_back is not None
+        assert self.commission_credited is not None
+        assert self.carried_in is not None
         return to_fils(
             self.collected_amount.amount
             - self.processing_fee.amount
             - self.commission_netted.amount
+            + self.commission_credited.amount
+            - self.refunds_clawed_back.amount
+            - self.carried_in.amount
         )
+
+    @property
+    def net_amount(self) -> Decimal:
+        """What is paid to the salon. Never negative."""
+        return max(self._raw_net, Decimal("0.00"))
+
+    @property
+    def carried_out(self) -> Decimal:
+        """The shortfall the next payout deducts first."""
+        return max(-self._raw_net, Decimal("0.00"))
 
 
 def build_payout(
@@ -940,7 +1070,12 @@ def build_payout(
     plan: Plan,
     commission_due: Money,
     booking_ids: list[UUID],
+    refunded: Money | None = None,
+    commission_credited: Money | None = None,
+    carried_in: Money | None = None,
+    refund_ids: list[UUID] | None = None,
 ) -> Payout:
+    """The fee is on the gross captures: a refund does not give it back."""
     processing = percentage_of(collected, plan.processing_fee_pct)
     return Payout(
         id=id,
@@ -951,6 +1086,10 @@ def build_payout(
         processing_fee=processing,
         commission_netted=commission_due,
         booking_ids=booking_ids,
+        refunds_clawed_back=refunded,
+        commission_credited=commission_credited,
+        carried_in=carried_in,
+        refund_ids=list(refund_ids or []),
     )
 
 
@@ -984,6 +1123,7 @@ __all__ = [
     "Invoice",
     "InvoiceAlreadyIssuedError",
     "InvoiceStatus",
+    "LineAlreadyNettedError",
     "Payout",
     "Plan",
     "PlanFeatureRequiredError",

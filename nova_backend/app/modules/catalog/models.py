@@ -55,7 +55,7 @@ class Business(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin, SoftDeleteMi
     #: Distinct from `is_active`, and the two fail in opposite directions.
     #: `is_active` false means the business is switched off entirely — nothing
     #: it owns is bookable. `is_listed` false means it is simply not advertised
-    #: on NOVA: its own booking link, WhatsApp flow and reception keep working.
+    #: on Nuvyra: its own booking link, WhatsApp flow and reception keep working.
     #:
     #: This flag is the owner's. Billing's day-21 hide is `hidden_by_billing`
     #: below, which works the same way — the listing goes while "the calendar,
@@ -239,7 +239,7 @@ class BusinessPhoto(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
     """A photo of a business: its cover (at most one) or one of its gallery.
 
     The row is the index; the pixels live in `integrations.storage`, one file
-    per variant under `storage_prefix`. Stored images are always ones NOVA
+    per variant under `storage_prefix`. Stored images are always ones Nuvyra
     re-encoded itself (`integrations.images`), never the bytes uploaded.
     """
 

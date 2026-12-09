@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-// Plans are what a business pays NOVA, so a signed-in customer never sees
+// Plans are what a business pays Nuvyra, so a signed-in customer never sees
 // the pricing page: no link to it, and opening it by URL lands on /discover.
 // Everyone else, signed out or staff, still has it.
 
@@ -21,7 +21,7 @@ async function signInAs(page, kind) {
 	await page.addInitScript((accessToken) => {
 		localStorage.setItem('nova.auth.v1', JSON.stringify({ accessToken, refreshToken: 'r' }));
 	}, token);
-	// The header asks whether this is a NOVA administrator. `/auth/*` is fetched
+	// The header asks whether this is a Nuvyra administrator. `/auth/*` is fetched
 	// with credentials, so the origin is echoed rather than a wildcard.
 	await page.route('**/api/v1/auth/me', (route) =>
 		route.fulfill({

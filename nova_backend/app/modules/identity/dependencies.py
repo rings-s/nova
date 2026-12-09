@@ -8,6 +8,7 @@ from app.core.config import get_settings
 from app.core.deps import get_db_session, get_tenant_context
 from app.core.rate_limit import get_rate_limiter
 from app.core.security import Principal, get_principal, require_staff
+from app.integrations.email import EmailClient, build_email_client
 from app.integrations.whatsapp.client import WhatsAppClient, build_whatsapp_client
 from app.modules.identity.auth_service import AuthService
 from app.modules.identity.domain import StaffPermission
@@ -170,27 +171,52 @@ def get_identity_whatsapp_client() -> WhatsAppClient:
     """
     settings = get_settings()
     return build_whatsapp_client(
-        api_key=settings.whatsapp_bsp_api_key,
-        phone_number_id=settings.whatsapp_phone_number_id,
-        base_url=settings.whatsapp_bsp_base_url,
+        api_key=settings.telnyx_api_key,
+        from_number=settings.telnyx_whatsapp_number,
+        messaging_profile_id=settings.telnyx_messaging_profile_id,
+    )
+
+
+def get_identity_email_client() -> EmailClient:
+    """Mailtrap, when configured (`MAILTRAP_API_TOKEN`, `MAIL_FROM_ADDRESS`)."""
+    settings = get_settings()
+    return build_email_client(
+        api_token=settings.mailtrap_api_token,
+        from_address=settings.mail_from_address,
+        from_name=settings.mail_from_name,
+        sandbox_inbox_id=settings.mailtrap_sandbox_inbox_id,
     )
 
 
 def get_auth_service(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     whatsapp: Annotated[WhatsAppClient, Depends(get_identity_whatsapp_client)],
+    email: Annotated[EmailClient, Depends(get_identity_email_client)],
 ) -> AuthService:
     """Not tenant-scoped: signing in happens before any tenant is chosen."""
+    settings = get_settings()
     return AuthService(
-        session, secret_key=get_settings().secret_key, limiter=get_rate_limiter(), whatsapp=whatsapp
+        session,
+        secret_key=settings.secret_key,
+        limiter=get_rate_limiter(),
+        whatsapp=whatsapp,
+        email=email,
+        public_app_url=settings.public_app_url,
+        mfa_enforce=settings.mfa_enforce,
     )
+
+
+def build_auth_service(session: AsyncSession) -> AuthService:
+    """Assembles the service outside the request DI graph: the worker sends the
+    account emails (`PasswordResetRequested`, `PasswordChanged`)."""
+    return get_auth_service(session, get_identity_whatsapp_client(), get_identity_email_client())
 
 
 async def require_superuser(
     principal: Annotated[Principal, Depends(get_principal)],
     auth: Annotated[AuthService, Depends(get_auth_service)],
 ) -> Principal:
-    """A route dependency: a NOVA administrator, not a salon role.
+    """A route dependency: a Nuvyra administrator, not a salon role.
 
     For what every tenant shares, such as the service categories. The flag is
     read from the account on every request (`AuthService.require_superuser`).

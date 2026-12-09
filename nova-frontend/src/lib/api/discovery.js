@@ -152,7 +152,7 @@ import { http } from './client.js';
  */
 
 /**
- * The platform's service categories, by English name. Only a NOVA
+ * The platform's service categories, by English name. Only a Nuvyra
  * administrator adds or changes them (see admin.js); salons pick from them.
  * @returns {Promise<import('./catalog.js').Category[]>}
  */
@@ -240,7 +240,42 @@ export function getPublicAvailability(slug, serviceId, { dateFrom, dateTo }) {
 }
 
 /**
- * Records that NOVA sent this customer to this storefront. Call when a
+ * One start time for several services back to back (ADR-0023): a slot per
+ * service, in order, each starting when the one before ends.
+ * @typedef {Object} PublicVisit
+ * @property {string} starts_at
+ * @property {string} ends_at
+ * @property {PublicSlot[]} legs
+ */
+
+/**
+ * @typedef {Object} PublicVisitAvailability
+ * @property {string} tenant_id
+ * @property {string} location_id
+ * @property {string[]} service_ids
+ * @property {number} duration_minutes
+ * @property {string} price The services' prices together.
+ * @property {string} currency
+ * @property {PublicVisit[]} visits
+ * @property {string|null} more_from
+ */
+
+/**
+ * Start times for a visit of two to four services at one branch, in the
+ * order given.
+ * @param {string} slug @param {string[]} serviceIds
+ * @param {{ dateFrom: string, dateTo: string }} params
+ * @returns {Promise<PublicVisitAvailability>}
+ */
+export function getPublicVisitAvailability(slug, serviceIds, { dateFrom, dateTo }) {
+	return http.get(`/discovery/businesses/${slug}/visits/availability`, {
+		skipAuth: true,
+		query: { service_ids: serviceIds, date_from: dateFrom, date_to: dateTo }
+	});
+}
+
+/**
+ * Records that Nuvyra sent this customer to this storefront. Call when a
  * customer opens a listing; keep the token for the eventual `createBooking`.
  * @param {string} slug @returns {Promise<Referral>}
  */

@@ -1,7 +1,7 @@
 ---
 title: Domain Core Model
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: domain
 status: design
 tags: [domain, ddd, aggregates, events]
@@ -10,7 +10,7 @@ tags: [domain, ddd, aggregates, events]
 # Domain Core Model
 
 > [!note] Bounded Contexts
-> NOVA is divided into distinct Bounded Contexts to prevent a "Big Ball of Mud".
+> Nuvyra is divided into distinct Bounded Contexts to prevent a "Big Ball of Mud".
 
 ## 1. Identity & Access Context
 
@@ -43,7 +43,7 @@ tags: [domain, ddd, aggregates, events]
 ## 5. Payment Context
 
 - **Aggregates:** `PaymentIntent`, `Transaction`.
-- **Rules:** Payment state is separate from Booking state. A booking can be `Confirmed` but `PaymentPending` (if deposit rules allow). Moyasar's webhook, or the payer's return (`POST …/payments/{id}/sync`), triggers capture, and only after NOVA fetches Moyasar's own record of the payment.
+- **Rules:** Payment state is separate from Booking state. A booking can be `Confirmed` but `PaymentPending` (if deposit rules allow). Moyasar's webhook, or the payer's return (`POST …/payments/{id}/sync`), triggers capture, and only after Nuvyra fetches Moyasar's own record of the payment.
 
 ## 6. Review Context
 

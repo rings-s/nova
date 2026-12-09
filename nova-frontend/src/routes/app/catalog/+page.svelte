@@ -33,7 +33,8 @@
 	import { getProviderSchedule, setProviderSchedule } from '$lib/api/booking.js';
 	import { listCategories } from '$lib/api/discovery.js';
 	import { pickBilingual } from '$lib/utils/bilingual.js';
-	import { formatMinutesOfDay, parseMinutesOfDay, weekdayLabel } from '$lib/utils/datetime.js';
+	import { weekdayLabel } from '$lib/utils/datetime.js';
+	import { rowsToWindows, windowsToRows } from '$lib/utils/workingHours.js';
 
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Skeleton from '$lib/components/ui/Skeleton.svelte';
@@ -54,6 +55,7 @@
 	import LocationPicker from '$lib/components/map/LocationPicker.svelte';
 	import ServiceCard from '$lib/components/catalog/ServiceCard.svelte';
 	import PhotoManager from '$lib/components/catalog/PhotoManager.svelte';
+	import KnowledgeEditor from '$lib/components/catalog/KnowledgeEditor.svelte';
 	import ProviderCard from '$lib/components/catalog/ProviderCard.svelte';
 
 	// This page only ever renders inside `/app`'s layout, which does not render
@@ -270,7 +272,7 @@
 		currency: 'SAR'
 	});
 
-	// The platform's category list: only a NOVA administrator adds to it, so a
+	// The platform's category list: only a Nuvyra administrator adds to it, so a
 	// salon picks from it rather than typing its own.
 	let categories = $state(/** @type {import('$lib/api/catalog.js').Category[]} */ ([]));
 	let categoriesLoaded = false;
@@ -504,16 +506,14 @@
 	let scheduleError = $state(/** @type {string|null} */ (null));
 	let scheduleHadSplitShifts = $state(false);
 
-	function blankScheduleRows() {
-		return Array.from({ length: 7 }, (_, weekday) => ({
-			weekday,
-			open: false,
-			start: '09:00',
-			end: '17:00'
-		}));
-	}
+	let scheduleRows = $state(windowsToRows([]).rows);
 
-	let scheduleRows = $state(blankScheduleRows());
+	/** Why the form's hours cannot be saved, by `rowsToWindows`' code. */
+	const HOURS_PROBLEMS = {
+		missing_time: m('Enter both an opening and a closing time.'),
+		same_time: m('The closing time must differ from the opening time.'),
+		runs_into_next_day: m("These hours run past midnight into the next day's opening time.")
+	};
 
 	/** @param {import('$lib/api/catalog.js').Provider} provider */
 	async function openSchedule(provider) {
@@ -523,26 +523,13 @@
 		scheduleHadSplitShifts = false;
 		scheduleModalOpen = true;
 		loadingSchedule = true;
-		scheduleRows = blankScheduleRows();
+		scheduleRows = windowsToRows([]).rows;
 		try {
 			const schedule = await getProviderSchedule(tenantId, provider.id);
-			// A local, one-shot dedup scratchpad — never read by the template or
-			// tracked across renders, so it doesn't need to be reactive.
-			// eslint-disable-next-line svelte/prefer-svelte-reactivity
-			const seenWeekdays = new Set();
-			for (const window of schedule.windows) {
-				if (seenWeekdays.has(window.weekday)) {
-					scheduleHadSplitShifts = true;
-					continue;
-				}
-				seenWeekdays.add(window.weekday);
-				const row = scheduleRows[window.weekday];
-				if (row) {
-					row.open = true;
-					row.start = formatMinutesOfDay(window.start_minute);
-					row.end = formatMinutesOfDay(window.end_minute);
-				}
-			}
+			// A shift past midnight is saved as two windows and read back as one row.
+			const read = windowsToRows(schedule.windows);
+			scheduleRows = read.rows;
+			scheduleHadSplitShifts = read.splitShifts;
 		} catch (err) {
 			scheduleError = formatApiError(err);
 		} finally {
@@ -554,15 +541,15 @@
 		const providerId = scheduleProviderId;
 		if (!providerId) return;
 		scheduleError = null;
+		// Checked here rather than sent: the API refuses a closing time of 00:00 or
+		// one before the opening time, and "past midnight" is what the owner meant.
+		const { windows, problem } = rowsToWindows(scheduleRows);
+		if (problem) {
+			scheduleError = `${weekdayLabel(problem.weekday)}: ${t(HOURS_PROBLEMS[problem.code])}`;
+			return;
+		}
 		savingSchedule = true;
 		try {
-			const windows = scheduleRows
-				.filter((row) => row.open)
-				.map((row) => ({
-					weekday: row.weekday,
-					start_minute: parseMinutesOfDay(row.start),
-					end_minute: parseMinutesOfDay(row.end)
-				}));
 			await setProviderSchedule(tenantId, providerId, windows);
 			scheduleModalOpen = false;
 			toastStore.success(t('Working hours saved.'));
@@ -723,7 +710,7 @@
 	};
 </script>
 
-<svelte:head><title>{t('Catalog')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Catalog')} — Nuvyra</title></svelte:head>
 
 {#snippet cardSkeletons()}
 	<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -813,7 +800,8 @@
 			{ id: 'locations', label: t('Locations'), count: loadingLocations ? null : locations.length },
 			{ id: 'services', label: t('Services') },
 			{ id: 'providers', label: t('Providers') },
-			{ id: 'photos', label: t('Photos') }
+			{ id: 'photos', label: t('Photos') },
+			{ id: 'faq', label: t('Assistant FAQ') }
 		]}
 		bind:active={activeTab}
 	/>
@@ -1015,6 +1003,8 @@
 			{/if}
 		{:else if activeTab === 'photos'}
 			<PhotoManager {tenantId} businessId={businessId ?? ''} {canEdit} />
+		{:else if activeTab === 'faq'}
+			<KnowledgeEditor {tenantId} businessId={businessId ?? ''} {canEdit} />
 		{/if}
 	</div>
 {/if}
@@ -1145,7 +1135,7 @@
 		</div>
 		<Select
 			label={t('Category')}
-			hint={t('Optional. Categories are set by NOVA for every business.')}
+			hint={t('Optional. Categories are set by Nuvyra for every business.')}
 			bind:value={serviceForm.categoryId}
 			options={[
 				{ value: '', label: t('No category') },
@@ -1236,6 +1226,9 @@
 					{/if}
 				</div>
 			{/each}
+			<p class="mt-1 px-2 text-xs text-fg-muted">
+				{t('A closing time earlier than the opening time runs past midnight.')}
+			</p>
 			<Button class="mt-2" loading={savingSchedule} fullWidth onclick={saveSchedule}
 				>{t('Save hours')}</Button
 			>

@@ -173,7 +173,7 @@ export function updateCustomerConsent(
 // --- Memberships (staff only) ------------------------------------------------
 
 /**
- * @typedef {'manage_subscription'|'refund_payments'|'view_financials'|'view_analytics'|'manage_catalog'|'view_customers'} StaffPermission
+ * @typedef {'manage_subscription'|'refund_payments'|'view_financials'|'view_analytics'|'manage_catalog'|'view_customers'|'take_payments'|'manage_bookkeeping'|'close_books'} StaffPermission
  * @typedef {Object} MyAccess
  * @property {MembershipRole|null} role Null for a service principal.
  * @property {StaffPermission[]} permissions What the role unlocks here.
@@ -202,7 +202,7 @@ export function listMemberships(tenantId, { limit = 20, offset = 0 } = {}) {
 
 /**
  * Starts staff access for `email`. The returned token is the entire
- * credential — relay it to the person out of band; NOVA never delivers it.
+ * credential — relay it to the person out of band; Nuvyra never delivers it.
  * @param {string} tenantId @param {{ email: string, role: MembershipRole }} params
  * @returns {Promise<MembershipInvite>}
  */

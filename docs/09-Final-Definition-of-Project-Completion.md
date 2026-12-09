@@ -1,7 +1,7 @@
 ---
 title: Final Definition of Project Completion
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: process
 status: design
 tags: [completion, acceptance-criteria, scope]

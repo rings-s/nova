@@ -49,7 +49,7 @@ pointed at it are dropped. No live data was lost, because nothing had ever writt
   is refused before it can expand. Encoding runs off the event loop (`asyncio.to_thread`).
 
 - **Storage** is `app/integrations/storage`. The `ImageStore` Protocol has `save`, `read` and
-  `delete`, and `LocalImageStore` keeps files under `MEDIA_ROOT`. NOVA generates every key
+  `delete`, and `LocalImageStore` keeps files under `MEDIA_ROOT`. Nuvyra generates every key
   (`tenant/photo/variant.webp`), and a regex refuses any key that doesn't match that shape, so no
   request can name a path. Files are written before the row, so a row never points at a missing
   file; a failure in between leaves at worst an unreferenced file. Compose sets

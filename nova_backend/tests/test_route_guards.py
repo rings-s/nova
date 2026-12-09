@@ -5,7 +5,7 @@ each endpoint actually depends on, which is where these rules live:
 
   - Fail closed (ADR-0006). Every route authenticates a principal, except the
     few that cannot have one: signing in, the signature-verified payment
-    webhook, the signed voice webhooks (ADR-0017), and the public marketplace
+    webhook, the signed voice webhooks (ADR-0017, ADR-0025), and the public marketplace
     (ADR-0010).
   - Tenant routes authorize the path's tenant (ADR-0003, ADR-0006) through
     `get_authorized_tenant`, and scope the request's connection for RLS through
@@ -41,10 +41,16 @@ PUBLIC_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/auth/login"),  # per-IP rate limit, account lockout
         ("POST", "/auth/refresh"),  # the refresh token itself
         ("POST", "/auth/logout"),  # only deletes the caller's own cookie; per-IP limit
+        ("POST", "/auth/password/forgot"),  # same answer for every address; per-IP limit
+        ("POST", "/auth/password/reset"),  # the emailed purpose token; per-IP limit
+        ("POST", "/auth/login/totp"),  # the login's purpose token + a code; per-IP limit
         ("POST", "/webhooks/moyasar"),  # the gateway's signature over the raw body
-        # Unifonic sends no Authorization header (ADR-0017): the line's URL is
-        # HMAC-signed, and each turn's is a short-lived purpose token.
-        ("GET", "/webhooks/voice/{tenant_id}/lines/{line_token}"),
+        ("POST", "/webhooks/tabby"),  # the header and value registered with Tabby
+        ("POST", "/webhooks/tamara"),  # the notification token's HS256 JWT
+        # Telnyx sends no Authorization header (ADR-0025): every event carries
+        # its Ed25519 signature, the line's URL is HMAC-signed, and each call's
+        # is a short-lived purpose token.
+        ("POST", "/webhooks/voice/{tenant_id}/lines/{line_token}"),
         ("POST", "/webhooks/voice/{tenant_id}/calls/{call_token}"),
         # Sara's voice clips: the key is an HMAC, and no database is read.
         ("GET", "/webhooks/voice/audio/{key}.wav"),
@@ -88,6 +94,11 @@ _SCHEDULES = "/tenants/{tenant_id}/schedules"
 _MANAGE_CATALOG = frozenset({StaffPermission.MANAGE_CATALOG})
 _CUSTOMERS = "/tenants/{tenant_id}/customers"
 _VIEW_CUSTOMERS = frozenset({StaffPermission.VIEW_CUSTOMERS})
+_ACCOUNTING = "/tenants/{tenant_id}/accounting"
+_BOOKS = f"{_ACCOUNTING}/businesses/{{business_id}}"
+_KEEP_BOOKS = frozenset({StaffPermission.MANAGE_BOOKKEEPING})
+_CLOSE_BOOKS = frozenset({StaffPermission.CLOSE_BOOKS})
+_TAKE = frozenset({StaffPermission.TAKE_PAYMENTS})
 
 #: Every billing route but the price list, the refund, and the analytics routes
 #: that need more than the router's `view_analytics`, with what each demands.
@@ -109,6 +120,79 @@ ROLE_GATED_ROUTES: dict[tuple[str, str], frozenset[StaffPermission]] = {
         {StaffPermission.REFUND_PAYMENTS}
     ),
     ("GET", f"{_ANALYTICS}/financial-summary"): _INSIGHTS | _FINANCIALS,
+    # A salon's own books (docs/16): reading them, keeping them, closing them.
+    ("POST", f"{_BOOKS}/setup"): _KEEP_BOOKS,
+    ("GET", f"{_BOOKS}/settings"): _FINANCIALS,
+    ("PATCH", f"{_BOOKS}/settings"): _KEEP_BOOKS,
+    ("GET", f"{_BOOKS}/accounts"): _FINANCIALS,
+    ("POST", f"{_BOOKS}/accounts"): _KEEP_BOOKS,
+    ("PATCH", f"{_ACCOUNTING}/accounts/{{account_id}}"): _KEEP_BOOKS,
+    ("GET", f"{_BOOKS}/journal-entries"): _FINANCIALS,
+    ("POST", f"{_BOOKS}/journal-entries"): _KEEP_BOOKS,
+    ("GET", f"{_ACCOUNTING}/journal-entries/{{entry_id}}"): _FINANCIALS,
+    ("POST", f"{_ACCOUNTING}/journal-entries/{{entry_id}}/reverse"): _KEEP_BOOKS,
+    ("POST", f"{_BOOKS}/opening-balances"): _KEEP_BOOKS,
+    ("GET", f"{_BOOKS}/periods"): _FINANCIALS,
+    ("POST", f"{_BOOKS}/periods/close"): _CLOSE_BOOKS,
+    ("POST", f"{_BOOKS}/periods/reopen"): _CLOSE_BOOKS,
+    **{
+        ("GET", f"{_BOOKS}/reports/{report}{suffix}"): _FINANCIALS
+        for report in (
+            "trial-balance",
+            "profit-and-loss",
+            "balance-sheet",
+            "cash-flow",
+            "general-ledger",
+        )
+        for suffix in ("", "/export")
+    },
+    # The counter: taking payment is the front desk's; refunding needs refunds.
+    ("GET", f"{_BOOKS}/books-status"): _TAKE,
+    ("GET", f"{_ACCOUNTING}/bookings/{{booking_id}}/checkout"): _TAKE,
+    ("POST", f"{_ACCOUNTING}/bookings/{{booking_id}}/checkout"): _TAKE,
+    ("POST", f"{_BOOKS}/sales"): _TAKE,
+    ("GET", f"{_BOOKS}/invoices/unpaid"): _TAKE,
+    ("GET", f"{_ACCOUNTING}/invoices/{{document_id}}"): _TAKE,
+    ("POST", f"{_ACCOUNTING}/invoices/{{document_id}}/payments"): _TAKE,
+    ("POST", f"{_ACCOUNTING}/invoices/{{document_id}}/credit-notes"): frozenset(
+        {StaffPermission.REFUND_PAYMENTS}
+    ),
+    ("GET", f"{_BOOKS}/invoices"): _FINANCIALS,
+    ("GET", f"{_BOOKS}/reports/sales-summary"): _FINANCIALS,
+    ("GET", f"{_BOOKS}/cash-drawers/current"): _TAKE,
+    ("POST", f"{_BOOKS}/cash-drawers"): _TAKE,
+    ("GET", f"{_BOOKS}/cash-drawers"): _FINANCIALS,
+    ("GET", f"{_ACCOUNTING}/cash-drawers/{{session_id}}"): _TAKE,
+    ("POST", f"{_ACCOUNTING}/cash-drawers/{{session_id}}/movements"): _TAKE,
+    ("POST", f"{_ACCOUNTING}/cash-drawers/{{session_id}}/close"): _TAKE,
+    # What the salon spends.
+    ("GET", f"{_BOOKS}/suppliers"): _FINANCIALS,
+    ("POST", f"{_BOOKS}/suppliers"): _KEEP_BOOKS,
+    ("PATCH", f"{_ACCOUNTING}/suppliers/{{supplier_id}}"): _KEEP_BOOKS,
+    ("GET", f"{_BOOKS}/expenses"): _FINANCIALS,
+    ("POST", f"{_BOOKS}/expenses"): _KEEP_BOOKS,
+    ("GET", f"{_ACCOUNTING}/expenses/{{expense_id}}"): _FINANCIALS,
+    ("POST", f"{_ACCOUNTING}/expenses/{{expense_id}}/payments"): _KEEP_BOOKS,
+    ("POST", f"{_ACCOUNTING}/expenses/{{expense_id}}/void"): _KEEP_BOOKS,
+    ("POST", f"{_ACCOUNTING}/expenses/{{expense_id}}/receipts"): _KEEP_BOOKS,
+    ("GET", f"{_ACCOUNTING}/expense-receipts/{{receipt_id}}/{{variant}}"): _FINANCIALS,
+    ("GET", f"{_BOOKS}/recurring-expenses"): _FINANCIALS,
+    ("POST", f"{_BOOKS}/recurring-expenses"): _KEEP_BOOKS,
+    ("PATCH", f"{_ACCOUNTING}/recurring-expenses/{{recurring_id}}"): _KEEP_BOOKS,
+    ("GET", f"{_BOOKS}/reports/expenses-by-category"): _FINANCIALS,
+    # VAT: the owner files; keeping the books pays what was filed.
+    ("GET", f"{_BOOKS}/vat/returns/preview"): _FINANCIALS,
+    ("GET", f"{_BOOKS}/vat/returns"): _FINANCIALS,
+    ("POST", f"{_BOOKS}/vat/returns"): _CLOSE_BOOKS,
+    ("POST", f"{_ACCOUNTING}/vat/returns/{{return_id}}/payment"): _KEEP_BOOKS,
+    ("GET", f"{_BOOKS}/vat/threshold"): _FINANCIALS,
+    # Provider commission.
+    ("GET", f"{_BOOKS}/providers/{{provider_id}}/commission-rules"): _FINANCIALS,
+    ("PUT", f"{_BOOKS}/providers/{{provider_id}}/commission-rules"): _KEEP_BOOKS,
+    ("GET", f"{_BOOKS}/provider-statements"): _FINANCIALS,
+    ("GET", f"{_BOOKS}/provider-payouts"): _FINANCIALS,
+    ("POST", f"{_BOOKS}/provider-payouts"): _KEEP_BOOKS,
+    ("GET", f"{_BOOKS}/reports/provider-commissions"): _FINANCIALS,
 }
 #: The published price list: any authenticated caller on the tenant, by design.
 #: And whether the business is locked, which every staff role's dashboard needs
@@ -226,7 +310,7 @@ def test_money_routes_are_gated_by_role() -> None:
             expected = ROLE_GATED_ROUTES[key]
         elif path.startswith(_ANALYTICS):
             expected = _INSIGHTS
-        elif path.startswith(_BILLING):
+        elif path.startswith((_BILLING, _ACCOUNTING)):
             wrong.append(f"{method} {path}: not classified in ROLE_GATED_ROUTES")
             continue
         else:

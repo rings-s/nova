@@ -19,7 +19,7 @@
 
 ## Context
 
-NOVA will grow many business modules (tenants, booking, queue, payments, WhatsApp, AI
+Nuvyra will grow many business modules (tenants, booking, queue, payments, WhatsApp, AI
 support/sales/retention...). A layered architecture (`routers/`, `models/`, `schemas/` at the
 top level) tends to make each new feature touch many directories and makes module boundaries
 implicit.

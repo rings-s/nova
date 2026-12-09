@@ -12,8 +12,9 @@ Business rules live in `domain.py`; this file only sequences them.
 
 import secrets
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from app.core.events import publish_event
@@ -27,11 +28,17 @@ from app.modules.booking.domain import (
     BookingStatus,
     CancellationPolicy,
     CustomerVisitFact,
+    InvalidVisitError,
     ProviderCapacityFact,
     ScheduleError,
+    VisitSlot,
     WorkingWindow,
+    assert_back_to_back,
     assert_slot_is_bookable,
+    assert_visit_size,
     build_slot,
+    chain_visit_slots,
+    free_spans,
     generate_availability,
     sign_slot_id,
     validate_windows,
@@ -69,6 +76,16 @@ from app.modules.booking.repository import (
 from app.modules.catalog.service import CatalogService
 from app.modules.discovery.service import AttributionService
 from app.modules.identity.service import CustomerService
+
+
+@dataclass(frozen=True)
+class VisitLegChoice:
+    """One leg of a visit as the customer chose it from `availability_for_visit`."""
+
+    service_id: UUID
+    provider_id: UUID
+    starts_at: datetime
+    slot_id: str | None = None
 
 
 class BookingService:
@@ -251,6 +268,44 @@ class BookingService:
             for slot in slots
         ]
 
+    async def free_time(
+        self,
+        provider_id: UUID,
+        *,
+        date_from: datetime,
+        date_to: datetime,
+        now: datetime | None = None,
+    ) -> list[TimeRange]:
+        """A provider's unbooked working time in a window, for the front desk.
+
+        Read from the same rows as `availability` (weekly hours, exceptions,
+        bookings and live holds), so a gap shown here is one a booking could fill.
+        """
+        now = now or datetime.now(UTC)
+        if (date_to - date_from) > timedelta(days=self.max_horizon_days):
+            raise HorizonTooLargeError(self.max_horizon_days)
+        provider = await self.catalog.get_provider(provider_id)
+        location = await self.catalog.get_location(provider.location_id)
+        window = TimeRange(starts_at=date_from, ends_at=date_to)
+        taken = await self.repository.list_blocking_in_window(
+            provider_id=provider_id, window=window
+        )
+        taken += await self.holds.list_active(provider_id=provider_id, window=window, now=now)
+        return free_spans(
+            weekly=await self.schedules.list_windows(provider_id),
+            # Exceptions are keyed by local date: a day either side of the UTC
+            # window covers the branch's own midnight.
+            exceptions=await self.schedules.list_exceptions(
+                provider_id=provider_id,
+                date_from=date_from.date() - timedelta(days=1),
+                date_to=date_to.date() + timedelta(days=1),
+            ),
+            taken=taken,
+            timezone=location.timezone,
+            date_from=date_from,
+            date_to=date_to,
+        )
+
     async def availability_for_service(
         self,
         *,
@@ -423,6 +478,8 @@ class BookingService:
         hold_token: str | None = None,
         slot_id: str | None = None,
         now: datetime | None = None,
+        visit_id: UUID | None = None,
+        visit_position: int | None = None,
     ) -> Booking:
         """Creates a booking.
 
@@ -473,12 +530,12 @@ class BookingService:
         ):
             raise BusinessUnavailableError()
 
-        # 1b. Now the business is known, so ask whether NOVA can prove it
+        # 1b. Now the business is known, so ask whether Nuvyra can prove it
         #     introduced this customer. Only the unattributed default is ever
         #     upgraded: a booking the caller could legitimately declare as
         #     `whatsapp`, `walk_in` or `reception` arrived through a channel the
         #     salon owns, and a stray referral token must not re-label it as one
-        #     NOVA is owed 35% on.
+        #     Nuvyra is owed 35% on.
         if (
             source is BookingSource.DIRECT_LINK
             and referral_token
@@ -543,6 +600,8 @@ class BookingService:
             price=Money(amount=service.price, currency=service.currency),
             source=source,
             notes=notes,
+            visit_id=visit_id,
+            visit_position=visit_position,
         )
         saved = await self.repository.add_booking(booking)
 
@@ -556,6 +615,138 @@ class BookingService:
             ),
         )
         return saved
+
+    # --- visits: several services back to back (ADR-0023) -----------------
+
+    async def availability_for_visit(
+        self,
+        *,
+        service_ids: Sequence[UUID],
+        date_from: datetime,
+        date_to: datetime,
+        provider_ids: Sequence[UUID] | None = None,
+        pinned: Sequence[UUID | None] | None = None,
+        now: datetime | None = None,
+        lead_time_minutes: int = 0,
+    ) -> list[VisitSlot]:
+        """Start times in `[date_from, date_to)` at which the services can run
+        back to back at one branch, each with a free qualified provider.
+
+        Leg i can only start once the legs before it are done, so its window is
+        the visit's shifted by their durations: the same width, never past the
+        horizon `availability` enforces.
+        """
+        assert_visit_size(len(service_ids))
+        services = [await self.catalog.get_service(service_id) for service_id in service_ids]
+        if len({service.location_id for service in services}) != 1:
+            raise InvalidVisitError("A visit's services must all be at one branch.")
+
+        legs: list[list[AvailabilitySlot]] = []
+        offset = timedelta(0)
+        for service in services:
+            legs.append(
+                await self.availability_for_service(
+                    service_id=service.id,
+                    date_from=date_from + offset,
+                    date_to=date_to + offset,
+                    provider_ids=provider_ids,
+                    now=now,
+                    lead_time_minutes=lead_time_minutes,
+                )
+            )
+            offset += timedelta(minutes=service.duration_minutes)
+        return chain_visit_slots(legs, pinned=pinned)
+
+    async def create_visit(
+        self,
+        *,
+        location_id: UUID,
+        legs: Sequence["VisitLegChoice"],
+        customer_reference_id: UUID,
+        self_service: bool,
+        source: BookingSource = BookingSource.DIRECT_LINK,
+        referral_token: str | None = None,
+        notes: str | None = None,
+        now: datetime | None = None,
+    ) -> list[Booking]:
+        """Books every leg of a visit, or none.
+
+        Each leg goes through `create`, so it is checked exactly like a single
+        booking (catalog price and duration, qualification, signed slot, no
+        overlap, no one else's hold). The legs must follow one another without
+        a gap. All of the legs' calendars are locked first, in a fixed order, so
+        two visits sharing providers cannot deadlock each other. A leg that
+        fails raises, and the router's transaction takes the earlier legs with
+        it. The source is decided once, by the first leg, and shared: a visit
+        arrives through one channel.
+        """
+        now = now or datetime.now(UTC)
+        assert_visit_size(len(legs))
+        slots = []
+        for leg in legs:
+            service = await self.catalog.get_service(leg.service_id)
+            slots.append(
+                build_slot(starts_at=leg.starts_at, duration_minutes=service.duration_minutes)
+            )
+        assert_back_to_back(slots)
+
+        for provider_id in sorted({leg.provider_id for leg in legs}, key=str):
+            await self.repository.lock_provider_calendar(provider_id)
+
+        visit_id = uuid4()
+        booked: list[Booking] = []
+        for position, leg in enumerate(legs):
+            booked.append(
+                await self.create(
+                    location_id=location_id,
+                    service_id=leg.service_id,
+                    provider_id=leg.provider_id,
+                    customer_reference_id=customer_reference_id,
+                    self_service=self_service,
+                    starts_at=leg.starts_at,
+                    source=booked[0].source if booked else source,
+                    referral_token=None if booked else referral_token,
+                    notes=notes,
+                    slot_id=leg.slot_id,
+                    now=now,
+                    visit_id=visit_id,
+                    visit_position=position,
+                )
+            )
+        return booked
+
+    async def visit_legs(self, booking_id: UUID) -> list[Booking]:
+        """The booking's whole visit, in order; just the booking when it is a
+        single service. What a payment for any leg pays for."""
+        booking = await self.get(booking_id)
+        if booking.visit_id is None:
+            return [booking]
+        return await self.repository.list_visit(booking.visit_id)
+
+    async def list_visit(self, visit_id: UUID) -> list[Booking]:
+        legs = await self.repository.list_visit(visit_id)
+        if not legs:
+            raise BookingNotFoundError(visit_id)
+        return legs
+
+    async def cancel_visit(
+        self,
+        visit_id: UUID,
+        *,
+        reason: str | None = None,
+        by_staff: bool = False,
+        now: datetime | None = None,
+    ) -> list[Booking]:
+        """Cancels every leg still on the calendar, each under the policy (the
+        first leg's deadline is the earliest, so it decides for the visit)."""
+        now = now or datetime.now(UTC)
+        legs = await self.list_visit(visit_id)
+        cancelled = []
+        for leg in legs:
+            if leg.occupies_calendar:
+                leg = await self.cancel(leg.id, reason=reason, by_staff=by_staff, now=now)
+            cancelled.append(leg)
+        return cancelled
 
     # --- transitions ------------------------------------------------------
 
@@ -657,6 +848,8 @@ class BookingService:
                 booking_id=saved.id,
                 customer_id=saved.customer_id,
                 starts_at=saved.slot.starts_at,
+                visit_id=saved.visit_id,
+                visit_position=saved.visit_position,
             ),
         )
         return saved
@@ -803,6 +996,12 @@ class BookingService:
             ),
         )
         return saved
+
+    async def apply_discount(self, booking_id: UUID, amount: Decimal) -> Booking:
+        """Takes `amount` (VAT included) off the price before the visit completes."""
+        booking = await self.get(booking_id)
+        booking.apply_discount(amount)
+        return await self.repository.save(booking)
 
     async def mark_no_show(self, booking_id: UUID) -> Booking:
         booking = await self.get(booking_id)

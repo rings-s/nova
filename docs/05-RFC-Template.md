@@ -1,7 +1,7 @@
 ---
 title: RFC Template
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: template
 status: template
 tags: [rfc, process, architecture]
@@ -10,7 +10,7 @@ tags: [rfc, process, architecture]
 # RFC: [Short Descriptive Title]
 
 > [!info] Instructions
-> Copy this template to `/08-RFCs/YYYY-MM-DD-title.md` when proposing a major change to NOVA's architecture, domain, or infrastructure.
+> Copy this template to `/08-RFCs/YYYY-MM-DD-title.md` when proposing a major change to Nuvyra's architecture, domain, or infrastructure.
 
 ## 1. Problem Statement
 
@@ -30,7 +30,7 @@ _What else did we consider? (e.g., "Using AWS S3 instead of local Nextcloud", "W
 
 ## 5. Decision & Rationale
 
-_Why is the proposed solution the best choice for NOVA right now?_
+_Why is the proposed solution the best choice for Nuvyra right now?_
 
 ## 6. Impact
 

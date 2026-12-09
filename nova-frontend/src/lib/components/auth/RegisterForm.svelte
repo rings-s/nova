@@ -47,10 +47,11 @@
 	 *       business?: import('../../api/catalog.js').Business
 	 *     }
 	 *   ) => void,
-	 *   initialIntent?: 'customer'|'business_owner'|null
+	 *   initialIntent?: 'customer'|'business_owner'|null,
+	 *   initialEmail?: string
 	 * }}
 	 */
-	let { onsuccess, initialIntent = null } = $props();
+	let { onsuccess, initialIntent = null, initialEmail = '' } = $props();
 
 	/**
 	 * Which kind of account. Deliberately no default when the page gives none:
@@ -75,7 +76,8 @@
 	let businessSubTab = $state('account');
 
 	let fullName = $state('');
-	let email = $state('');
+	// Carried over from the landing page's work-email field (`?email=`).
+	let email = $state(untrack(() => initialEmail));
 	let phone = $state('');
 	let password = $state('');
 	let passwordConfirmation = $state('');

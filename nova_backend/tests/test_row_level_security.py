@@ -105,8 +105,29 @@ async def test_the_app_role_holds_dml_on_every_table_but_migration_state(
     )
     # Default privileges cover a later migration's tables; this catches one
     # created by some other owner. The console's audit log is append-only
-    # (migration d2e3f4a5b6c7), checked below.
-    assert set(rows.scalars()) == {"alembic_version", "admin_audit_log"}
+    # (migration d2e3f4a5b6c7), and so is a salon's journal (d9e0f1a2b3c4),
+    # checked below.
+    append_only = {
+        "admin_audit_log",
+        "journal_entries",
+        "journal_lines",
+        "tax_invoices",
+        "tax_invoice_lines",
+        "sale_payments",
+        "sale_tips",
+        "expense_payments",
+        "provider_commission_accruals",
+        "provider_payouts",
+        "provider_payout_items",
+    }
+    assert set(rows.scalars()) == {"alembic_version"} | append_only
+    for table in append_only:
+        assert await db_session.scalar(
+            text(f"SELECT has_table_privilege(current_user, '{table}', 'SELECT, INSERT')")
+        )
+        assert not await db_session.scalar(
+            text(f"SELECT has_table_privilege(current_user, '{table}', 'UPDATE, DELETE')")
+        )
     assert await db_session.scalar(
         text("SELECT has_table_privilege(current_user, 'admin_audit_log', 'SELECT, INSERT')")
     )

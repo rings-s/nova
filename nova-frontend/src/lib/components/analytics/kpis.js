@@ -27,7 +27,7 @@ export const KPI_META = {
 	completion_rate: { label: m('Completion rate'), better: 1 },
 	cancellation_rate: { label: m('Cancellation rate'), better: -1 },
 	no_show_rate: { label: m('No-show rate'), better: -1 },
-	marketplace_share: { label: m('From NOVA marketplace'), better: 1 },
+	marketplace_share: { label: m('From Nuvyra marketplace'), better: 1 },
 	median_lead_time_hours: { label: m('Booked ahead (median)'), better: 0 },
 	unique_customers: { label: m('Customers'), better: 1 },
 	new_customers: { label: m('New customers'), better: 1 },

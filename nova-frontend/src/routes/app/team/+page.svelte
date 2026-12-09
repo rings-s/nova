@@ -9,7 +9,7 @@
 	 * tries to invite or promote just gets the 403 back.
 	 *
 	 * The invite token is the entire credential and is shown here exactly
-	 * once, at creation — NOVA never delivers it, so it's on the inviter to
+	 * once, at creation — Nuvyra never delivers it, so it's on the inviter to
 	 * relay it out of band.
 	 */
 	import { tenantStore } from '$lib/stores/tenant.svelte.js';
@@ -186,7 +186,7 @@
 	}
 </script>
 
-<svelte:head><title>{t('Team')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Team')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Business')}
@@ -207,7 +207,7 @@
 	<Alert tone="success" class="mb-4" dismissible ondismiss={() => (issuedInvite = null)}>
 		<p>
 			{t(
-				"Invite created for {email} ({role}). Send this token to them yourself — NOVA won't, and it won't be shown again.",
+				"Invite created for {email} ({role}). Send this token to them yourself — Nuvyra won't, and it won't be shown again.",
 				{ email: issuedInvite.email, role: roleLabel(issuedInvite.role) }
 			)}
 		</p>

@@ -1,3 +1,4 @@
+from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
@@ -37,6 +38,11 @@ class Settings(BaseSettings):
     # env=local/test or while a tunnel token is set (`dev_bypass_refusal`), and
     # `app.core.security` checks the same rule again per request.
     auth_dev_bypass: bool = False
+    #: Two-factor sign-in (ADR-0024). An account holding one of these roles at
+    #: any business must turn it on before any business route answers it
+    #: (403 `mfa_enrollment_required`); superusers must too.
+    mfa_enforce: bool = True
+    mfa_required_roles: list[str] = ["owner", "manager"]
 
     # Connection pool. Sized for a single-node deployment; Postgres's own
     # max_connections is the ceiling that matters when the worker and API
@@ -117,6 +123,29 @@ class Settings(BaseSettings):
     #: How long a customer has to pay on Moyasar's checkout page before the
     #: invoice expires.
     moyasar_checkout_ttl_minutes: int = 30
+    #: Set to offer Apple Pay in the Payment Form, with this as the name on the
+    #: payment sheet: the merchant of record, Nuvyra's Moyasar account, not the
+    #: salon. Needs the domain verified with Apple through the Moyasar dashboard
+    #: (`APPLE_PAY_DOMAIN_ASSOCIATION` in the web app). Unset, cards only.
+    moyasar_apple_pay_label: str | None = None
+    #: Buy now, pay later (ADR-0022), on Nuvyra's own merchant accounts like
+    #: Moyasar, for the full price of a visit. Each provider is offered only
+    #: when its keys are set.
+    tabby_secret_key: str | None = None
+    tabby_merchant_code: str | None = None
+    #: The header title and value given when registering the webhook with Tabby
+    #: (`POST /api/v1/webhooks`): Tabby authenticates webhooks with nothing else.
+    tabby_webhook_header: str = "X-Nuvyra-Webhook-Secret"
+    tabby_webhook_secret: str | None = None
+    tabby_base_url: str = "https://api.tabby.sa"
+    tabby_min_amount: Decimal = Decimal("1")
+    tabby_max_amount: Decimal = Decimal("5000")
+    tamara_api_token: str | None = None
+    #: The Partners Portal's notification token: it signs every webhook (HS256).
+    tamara_notification_token: str | None = None
+    tamara_base_url: str = "https://api-sandbox.tamara.co"
+    tamara_min_amount: Decimal = Decimal("1")
+    tamara_max_amount: Decimal = Decimal("5000")
     #: Deposit required to confirm a booking, as a percentage of service price.
     #: 0 means bookings confirm without payment (docs/11 allows both).
     default_deposit_percent: int = 0
@@ -129,14 +158,35 @@ class Settings(BaseSettings):
     geocoder_url: str = "https://nominatim.openstreetmap.org"
     geocoder_timeout_seconds: float = 8.0
 
-    # --- Notifications / WhatsApp ---
-    whatsapp_bsp_api_key: str | None = None
-    whatsapp_bsp_base_url: str | None = None
-    whatsapp_phone_number_id: str | None = None
+    # --- Telnyx: WhatsApp messages and Sara's phone calls (ADR-0025) ---
+    #: One Telnyx API key (Mission Control → Keys & Credentials → API Keys)
+    #: sends WhatsApp and controls calls. Unset, both are off: messages fail as
+    #: `integration_not_configured` and no call is answered or placed.
+    telnyx_api_key: str | None = None
+    #: The account's Ed25519 public key (Keys & Credentials → Public Key). Every
+    #: Telnyx webhook is verified with it; unset, every webhook is refused.
+    telnyx_public_key: str | None = None
+
+    # --- Notifications / WhatsApp (through Telnyx) ---
+    #: The WhatsApp-enabled Telnyx number messages are sent from, E.164.
+    telnyx_whatsapp_number: str | None = None
+    #: Needed only when that number is not SMS-enabled.
+    telnyx_messaging_profile_id: str | None = None
     #: Local-time window during which non-urgent messages are held. GCC norms;
     #: see `notification.domain.is_within_quiet_hours`.
     quiet_hours_start: int = 22
     quiet_hours_end: int = 8
+
+    # --- Email (Mailtrap): password resets and security notices ---
+    #: A Mailtrap API token (Settings > API Tokens). Unset, the forgot-password
+    #: route still answers as usual and the worker logs that it could not send.
+    mailtrap_api_token: str | None = None
+    #: Set to deliver into this Mailtrap sandbox inbox instead of to the real
+    #: recipient: what local and staging deployments want.
+    mailtrap_sandbox_inbox_id: str | None = None
+    #: The sender. For real sending its domain must be verified in Mailtrap.
+    mail_from_address: str | None = None
+    mail_from_name: str = "Nuvyra"
 
     # --- AI agents (docs/04, docs/10) ---
     #: The models come from vLLM only: the compose `llm` service (ADR-0019),
@@ -173,17 +223,42 @@ class Settings(BaseSettings):
     ai_history_ttl_seconds: int = 86_400
     ai_history_max_turns: int = 10
 
-    # --- Sara, the call-center agent, on Unifonic Voice (ADR-0017) ---
-    #: The Unifonic Voice API key, for placing outbound calls. Inbound calls need
-    #: none: Unifonic calls the line's URL. Unset, reminder calls are skipped.
-    unifonic_voice_api_key: str | None = None
-    #: To verify against the Unifonic console's API reference before go-live.
-    unifonic_voice_base_url: str = "https://voice.unifonic.com/v1"
-    #: The API's public origin as Unifonic reaches it (`https://api.example.sa`),
-    #: for the absolute URL each reply tells Unifonic to send the caller's answer
-    #: to. Unset, an inbound call uses the origin its own request arrived on,
-    #: and an outbound call is not placed.
+    # --- Knowledge base: vector search over free text (ADR-0020) ---
+    #: vLLM's /v1 URL for the embedding model: the compose `embed` service.
+    #: Empty turns the knowledge base off; the agents answer from the rows alone.
+    embedding_base_url: str | None = "http://embed:8000/v1"
+    embedding_api_key: str | None = None
+    #: The `embed` service's `--served-model-name` (`EMBED_ALIAS`).
+    embedding_model: str = "multilingual-e5-small"
+    embedding_timeout_seconds: float = 10.0
+    #: How far a chunk may be from the question (cosine distance) and still be
+    #: shown to the model, and how much further than the best match. e5 scores
+    #: sit close together: measured live, "is there parking?" was 0.165 from the
+    #: parking answer and 0.238 from an unrelated one, so an absolute cut-off
+    #: alone passes noise. Past both, "nothing relevant" is the honest answer.
+    knowledge_max_distance: float = 0.22
+    knowledge_relative_margin: float = 0.04
+
+    # --- Sara, the call-center agent, on Telnyx Call Control (ADR-0025) ---
+    #: The Call Control Application reminder calls are dialled through
+    #: (`connection_id`). Inbound calls need none: each line's number rings its
+    #: own application, whose webhook URL is the line's `answer_url`. Unset,
+    #: reminder calls are skipped.
+    telnyx_call_control_app_id: str | None = None
+    #: The API's public origin as Telnyx reaches it (`https://api.example.sa`),
+    #: for the signed URL each call's events go to and the URL Sara's audio is
+    #: fetched from. Unset, an inbound call uses the origin its own webhook
+    #: arrived on, and an outbound call is not placed.
     voice_public_base_url: str | None = None
+    #: The speech-to-text engine Telnyx runs on the caller's side of the call.
+    #: `Google` sends final results only; `Humain` is a Saudi engine trained on
+    #: Gulf Arabic; `Telnyx` is Whisper large-v3-turbo.
+    telnyx_transcription_engine: Literal["Google", "Humain", "Telnyx"] = "Google"
+    #: Telnyx's own voices, for a reply Sara's Qwen3-TTS voice could not make in
+    #: time (or an English one, which the Saudi fine-tune does not speak).
+    #: `Humain.sara-ar` is native Saudi-dialect Arabic.
+    telnyx_voice_ar: str = "Humain.sara-ar"
+    telnyx_voice_en: str = "Humain.sara-en"
     #: The model Sara thinks with: a vLLM server too, at its own URL if a
     #: faster one is run for her, since a phone call waits on every turn. Each
     #: unset value falls back to its `AI_*` setting; the provider is a guard
@@ -192,44 +267,42 @@ class Settings(BaseSettings):
     voice_ai_base_url: str | None = None
     voice_ai_api_key: str | None = None
     voice_ai_model: str | None = None
-    #: Kept under Unifonic's wait for a reply, so a slow model costs the caller
-    #: a "could you say that again" rather than a dropped call.
+    #: Kept short because the caller hears silence meanwhile: a slow model
+    #: costs them a "could you say that again" rather than a long wait.
     voice_ai_request_timeout_seconds: float = 6.0
     voice_ai_tool_timeout_seconds: float = 3.0
-    #: Sara's voice: an OpenAI-compatible `/audio/speech` server. NOVA's own is
+    #: Sara's voice: an OpenAI-compatible `/audio/speech` server. Nuvyra's own is
     #: the compose `tts` service (`infra/tts`, ADR-0018, `http://tts:8091/v1`),
     #: serving the Saudi Qwen3-TTS fine-tune (`vadimbelsky/qwen3-TTS-KSA`).
-    #: Unset, Unifonic's own text-to-speech reads her replies.
+    #: Unset, Telnyx's voice (`TELNYX_VOICE_AR`) reads her replies.
     voice_tts_base_url: str | None = None
     voice_tts_api_key: str | None = None
     voice_tts_model: str = "vadimbelsky/qwen3-TTS-KSA"
     voice_tts_voice: str = "ksa_speaker"
     #: Passed as Qwen3-TTS's `language`. The KSA fine-tune speaks Arabic only, so
-    #: an English reply is read by Unifonic's voice instead.
+    #: an English reply is read by Telnyx's voice (`TELNYX_VOICE_EN`) instead.
     voice_tts_language: str = "Arabic"
     #: A style prompt (`instructions`), e.g. "Warm and friendly". Empty: none.
     voice_tts_instructions: str = ""
     #: A phone line carries 8 kHz audio; Qwen3-TTS makes 8000 or 24000 Hz.
     voice_tts_sample_rate: int = 8000
-    #: Past this, the reply is read by Unifonic's voice rather than keep the
+    #: Past this, the reply is read by Telnyx's voice rather than keep the
     #: caller waiting longer.
     voice_tts_timeout_seconds: float = 4.0
-    #: The most a caller waits for one answer, from Unifonic's request to ours:
-    #: the model's `VOICE_AI_REQUEST_TIMEOUT_SECONDS` and speech together. Speech
-    #: gets whatever the model left (never more than `VOICE_TTS_TIMEOUT_SECONDS`);
-    #: with too little left, Unifonic reads the text. Keep it under Unifonic's
-    #: own wait for a reply, which is to verify on a live account.
+    #: The most a caller waits for one answer, from the end of their sentence
+    #: to Sara's first word: the model's `VOICE_AI_REQUEST_TIMEOUT_SECONDS` and
+    #: speech together. Speech gets whatever the model left (never more than
+    #: `VOICE_TTS_TIMEOUT_SECONDS`); with too little left, Telnyx reads the text.
     voice_turn_budget_seconds: float = Field(default=8.0, gt=0.0)
-    #: How long a generated reply's audio is kept for Unifonic to fetch, and
+    #: How long a generated reply's audio is kept for Telnyx to fetch, and
     #: for the same words to be said again without generating them twice.
     voice_tts_cache_seconds: int = 3600
     #: Caller turns in one call before Sara says goodbye: a cap on what one call
     #: can cost, in model time and in the plan's AI messages.
     voice_max_turns_per_call: int = 30
-    #: Speech Unifonic recognised with a lower `confidence` is asked for again
-    #: instead of reaching the model. 0 trusts every transcript. Unifonic's
-    #: scale is to verify on a live account: on a 0-100 scale this lets
-    #: everything through, which fails safe.
+    #: Speech Telnyx transcribed with a lower `confidence` (0 to 1) is asked
+    #: for again instead of reaching the model. 0 trusts every transcript; an
+    #: engine that reports no confidence is trusted too.
     voice_min_speech_confidence: float = Field(default=0.3, ge=0.0)
     #: Reminder calls go out this far ahead of a confirmed booking, between
     #: these local hours, and at most this many a day per business.

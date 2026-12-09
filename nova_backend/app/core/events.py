@@ -20,7 +20,8 @@ Docs: 08-Database-Models-and-Persistence.md section 16.
 
 import logging
 from dataclasses import asdict, dataclass, field, is_dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -49,9 +50,12 @@ class DomainEvent:
 
 
 def _json_safe(value: Any) -> Any:
-    if isinstance(value, UUID):
+    if isinstance(value, UUID | Decimal):
         return str(value)
-    if isinstance(value, datetime):
+    # `datetime` before `date`: it is a subclass, and both become ISO strings.
+    # A bare `date` (an invoice period, a payout day) used to reach the JSONB
+    # encoder unconverted and fail the whole transaction at flush.
+    if isinstance(value, datetime | date):
         return value.isoformat()
     if isinstance(value, dict):
         return {k: _json_safe(v) for k, v in value.items()}

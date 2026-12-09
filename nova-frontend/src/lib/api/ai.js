@@ -57,6 +57,14 @@ import { http, tenantPath } from './client.js';
  */
 
 /**
+ * One read an answer rests on (`SourceOut`): a tool, or `business_facts`.
+ * @typedef {Object} AiSource
+ * @property {string} tool
+ * @property {string|null} date_from Local date, `YYYY-MM-DD`, when it covers a period.
+ * @property {string|null} date_to
+ */
+
+/**
  * @typedef {Object} AiChatResponse
  * @property {string} session_id
  * @property {string} agent The resolved agent name, even if you passed an old alias.
@@ -73,9 +81,26 @@ import { http, tenantPath } from './client.js';
  * @property {boolean} degraded True when a fallback model or static reply answered.
  * @property {number} confidence
  * @property {string[]} metrics_used
+ * @property {AiSource[]} [sources] The records the answer was read from, with the dates they cover.
  * @property {import('./analytics.js').Chart[]} charts
  * @property {ProposedAction[]} proposed_actions
  * @property {BookingTicket[]} tickets Bookings an agent made this turn, with their QR tickets.
+ * @property {AiPanel[]} [panels] Staff agents: what their reads returned, as cards. Never the model's.
+ */
+
+/**
+ * A staff agent's read as a card (`ai_agents/panels.py`). Keys and titles are
+ * labelled by the client (`genui/panels.js`).
+ * @typedef {Object} AiPanel
+ * @property {'stats'|'list'} kind
+ * @property {string} title `overview`, `next_up`, `breakdown_service`, …
+ * @property {string|null} subject The branch or queue, as the tool named it.
+ * @property {string|null} date_from
+ * @property {string|null} date_to
+ * @property {string|null} currency
+ * @property {{ key: string, value: string, unit: string }[]} stats
+ * @property {{ title: string, detail: string|null, meta: string|null, status: string|null }[]} rows
+ * @property {number|null} total How many rows there were, when only some are listed.
  */
 
 /**
@@ -101,13 +126,15 @@ import { http, tenantPath } from './client.js';
  * @param {string} tenantId
  * @param {{ sessionId: string, message: string, channel?: string, locale?: string,
  *   customerId?: string|null, businessId?: string|null, agent?: string,
- *   referralToken?: string|null, confirmHoldToken?: string|null }} params
+ *   referralToken?: string|null, confirmHoldToken?: string|null, signal?: AbortSignal }} params
  *   `customerId` is staff-only, to ask on behalf of a named customer.
  *   `businessId` is required by the staff agents (accountant, analyst, business manager);
  *   the receptionist takes it as the storefront the customer is on.
  *   `referralToken` is the storefront visit's, so an agent's booking is attributed the same way.
  *   `confirmHoldToken` is the held slot the customer pressed "Yes, book it" on; the agent books
  *   only that one, never on a "yes" typed in words.
+ *   `signal` aborts the request, and the server then cancels the turn: an abandoned
+ *   turn would otherwise hold the caller's one turn at a time (`ai_busy`) until it ended.
  * @returns {Promise<AiChatResponse>}
  */
 export function sendChatMessage(
@@ -121,7 +148,8 @@ export function sendChatMessage(
 		businessId = null,
 		agent = 'concierge_agent',
 		referralToken = null,
-		confirmHoldToken = null
+		confirmHoldToken = null,
+		signal
 	}
 ) {
 	return http.post(
@@ -136,7 +164,7 @@ export function sendChatMessage(
 			referral_token: referralToken,
 			confirm_hold_token: confirmHoldToken
 		},
-		{ query: { agent } }
+		{ query: { agent }, signal }
 	);
 }
 
@@ -155,7 +183,7 @@ export function listAgents(tenantId) {
  * holds a time and books it once the customer presses its "Yes, book it"
  * (`confirmHoldToken`). Signed-in customers only.
  * @param {{ sessionId: string, message: string, channel?: string, locale?: string,
- *   confirmHoldToken?: string|null }} params
+ *   confirmHoldToken?: string|null, signal?: AbortSignal }} params `signal` as for `sendChatMessage`.
  * @returns {Promise<AiChatResponse>}
  */
 export function sendMarketplaceMessage({
@@ -163,15 +191,20 @@ export function sendMarketplaceMessage({
 	message,
 	channel = 'pwa',
 	locale = 'ar',
-	confirmHoldToken = null
+	confirmHoldToken = null,
+	signal
 }) {
-	return http.post('/discovery/ai/chat', {
-		session_id: sessionId,
-		message,
-		channel,
-		locale,
-		confirm_hold_token: confirmHoldToken
-	});
+	return http.post(
+		'/discovery/ai/chat',
+		{
+			session_id: sessionId,
+			message,
+			channel,
+			locale,
+			confirm_hold_token: confirmHoldToken
+		},
+		{ signal }
+	);
 }
 
 /**

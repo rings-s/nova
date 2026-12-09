@@ -91,7 +91,7 @@
 	}
 </script>
 
-<svelte:head><title>{t('Customers')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Customers')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Operate')}

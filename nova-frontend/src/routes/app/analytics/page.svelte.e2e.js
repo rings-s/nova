@@ -264,3 +264,28 @@ test('the breakdown shows each row with its share of revenue', async ({ page }) 
 	await expect(row).toContainText('SAR 4,800');
 	await expect(row).toContainText('83.5%');
 });
+
+test('each chart is requested once per load, and going back to a period fetches nothing', async ({
+	page
+}) => {
+	const calls = await openAnalytics(page);
+	await expect(page.getByRole('region', { name: 'Headline' })).toBeVisible();
+	await expect
+		.poll(() => calls.filter((u) => u.pathname.includes('/analytics/charts/')).length)
+		.toBeGreaterThan(3);
+	await page.waitForTimeout(500);
+
+	const analytics = () => calls.filter((u) => u.pathname.includes('/analytics/'));
+	const keys = analytics().map((u) => u.pathname + u.search);
+	expect(new Set(keys).size).toBe(keys.length);
+
+	// Another period asks again; returning within a minute is answered from memory.
+	await page.getByRole('radio', { name: '7 days' }).click();
+	await expect.poll(() => analytics().length).toBeGreaterThan(keys.length);
+	await page.waitForTimeout(500);
+	const afterSeven = analytics().length;
+	await page.getByRole('radio', { name: '30 days' }).click();
+	await expect(page.getByRole('region', { name: 'Headline' })).toBeVisible();
+	await page.waitForTimeout(500);
+	expect(analytics().length).toBe(afterSeven);
+});

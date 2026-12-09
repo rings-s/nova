@@ -132,12 +132,12 @@ test('an owner sees every section and can edit the catalog', async ({ page }) =>
 	await expect(page.getByRole('button', { name: 'Move pin' })).toBeVisible();
 });
 
-test('a NOVA administrator finds the platform console in the dashboard and the header', async ({
+test('a Nuvyra administrator finds the platform console in the dashboard and the header', async ({
 	page
 }) => {
 	await signInAs(page, 'owner', { superuser: true });
 	await page.goto('/app');
-	await expect(nav(page).getByRole('link', { name: 'NOVA administration' })).toHaveAttribute(
+	await expect(nav(page).getByRole('link', { name: 'Nuvyra administration' })).toHaveAttribute(
 		'href',
 		'/admin'
 	);
@@ -152,7 +152,7 @@ test('anyone else does not see the platform console', async ({ page }) => {
 	await signInAs(page, 'owner');
 	await page.goto('/app');
 	await expect(nav(page).getByRole('link', { name: 'Overview' })).toBeVisible();
-	await expect(nav(page).getByRole('link', { name: 'NOVA administration' })).toHaveCount(0);
+	await expect(nav(page).getByRole('link', { name: 'Nuvyra administration' })).toHaveCount(0);
 
 	await page.goto('/discover');
 	await expect(page.getByRole('banner').getByRole('link', { name: 'Dashboard' })).toBeVisible();

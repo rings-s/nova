@@ -1,7 +1,7 @@
 /**
  * billing — nova_backend/app/modules/billing/router.py
  *
- * What a business pays NOVA. Every route but the published price list needs
+ * What a business pays Nuvyra. Every route but the published price list needs
  * a role permission (`manage_subscription` or `view_financials`), enforced
  * server-side from this tenant's membership — never trust the UI alone to
  * hide these, but it's still correct to hide them for roles that can't reach them.
@@ -57,7 +57,7 @@ import { http, tenantPath } from './client.js';
  */
 
 /**
- * Whether a business may use NOVA today; readable by every staff role.
+ * Whether a business may use Nuvyra today; readable by every staff role.
  * @typedef {Object} Standing
  * @property {string} business_id
  * @property {boolean} has_plan
@@ -79,8 +79,13 @@ import { http, tenantPath } from './client.js';
  * @property {string} subscription_amount
  * @property {string} commission_amount
  * @property {string} processing_amount
- * @property {string} vat_amount
- * @property {string} total_amount
+ * @property {string} vat_amount VAT on every charge this month, settled ones included.
+ * @property {string} total_amount What is due: charges + VAT − already settled − credit brought.
+ * @property {string} [settled_commission_amount] Commission already deducted from payouts.
+ * @property {string} [settled_processing_amount] Processing fees already deducted from payouts.
+ * @property {string} [already_settled_amount]
+ * @property {string} [credit_brought_amount] Last month's credit, set against this one.
+ * @property {string} [credit_carried_amount] Credit left over, carried to next month.
  * @property {string} currency
  * @property {string|null} issued_at
  * @property {string|null} due_at
@@ -101,6 +106,7 @@ import { http, tenantPath } from './client.js';
  * @property {boolean} reversed
  * @property {CommissionLineStatus} status
  * @property {boolean} is_reversal
+ * @property {string|null} [netted_payout_id] Set when a payout already deducted it.
  * @property {string} accrued_at
  */
 
@@ -112,9 +118,14 @@ import { http, tenantPath } from './client.js';
  * @property {string} collected_amount
  * @property {string} processing_fee
  * @property {string} commission_netted
+ * @property {string} [commission_credited] Netted commission a refund reversed, paid back.
+ * @property {string} [refunds_clawed_back] Refunds made that day, deducted.
+ * @property {string} [carried_in] The previous payout's shortfall, deducted here.
+ * @property {string} [carried_out] This payout's shortfall, deducted from the next.
  * @property {string} net_amount
  * @property {string} currency
  * @property {string[]} booking_ids
+ * @property {string[]} [refund_ids]
  * @property {string|null} paid_at
  */
 
@@ -185,7 +196,7 @@ export function changePlan(tenantId, businessId, { tier, annual = false }) {
 }
 
 /**
- * One payment for a paid plan: in NOVA's checkout page (`checkout`), else on
+ * One payment for a paid plan: in Nuvyra's checkout page (`checkout`), else on
  * Moyasar's hosted page (`redirect_url`).
  * @typedef {Object} PlanCheckout
  * @property {string} id

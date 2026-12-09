@@ -67,6 +67,12 @@ REFRESH_POLICY = RateLimitPolicy(limit=20, window_seconds=60)
 DEFAULT_POLICY = RateLimitPolicy(limit=120, window_seconds=60)
 #: Writes are more expensive than reads.
 WRITE_POLICY = RateLimitPolicy(limit=40, window_seconds=60)
+#: The staff analytics pages, per signed-in principal rather than per IP. One
+#: load of `/app/analytics` asks for about twenty charts, so the shared
+#: `DEFAULT_POLICY` bucket ran out after a few changes of period, and every
+#: colleague behind the salon's one address shared it. Still bounded: each chart
+#: is a pandas computation, and this allows about a dozen full loads a minute.
+ANALYTICS_POLICY = RateLimitPolicy(limit=300, window_seconds=60)
 
 # --- public marketplace (ADR-0010) ---------------------------------------
 #

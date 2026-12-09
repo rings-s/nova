@@ -77,7 +77,7 @@
 	}
 </script>
 
-<svelte:head><title>{t('Calls')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('Calls')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Operate')}
@@ -99,7 +99,7 @@
 	<EmptyState
 		title={t('No calls yet')}
 		description={t(
-			'Once NOVA connects a phone number to your business, every call Sara takes appears here.'
+			'Once Nuvyra connects a phone number to your business, every call Sara takes appears here.'
 		)}
 	>
 		{#snippet icon()}<Icon name="phone" class="size-6" />{/snippet}

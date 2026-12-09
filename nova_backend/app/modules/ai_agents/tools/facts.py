@@ -93,7 +93,7 @@ def map_url(latitude: float | None, longitude: float | None) -> str | None:
 
 
 #: Branch cities are free text, usually in English. For an Arabic reply the
-#: model is given the Arabic name of the GCC cities NOVA serves (the same list
+#: model is given the Arabic name of the GCC cities Nuvyra serves (the same list
 #: as the web app's `lib/map/cities.js`); live, it transliterated "Riyadh" as
 #: "رعيده" when left to itself. A city not listed is passed through as written.
 _ARABIC_CITY = {
@@ -379,10 +379,15 @@ def facts_text(snapshot: CatalogSnapshot) -> str:
         f"- {_deposit_rule(snapshot.deposit_percent)}",
         "Answer questions about where the business is, when it opens, what it offers, who "
         "performs it and its policies from these facts, in the words and numbers they give. "
+        "These are all of its branches and services: a service not listed here is not "
+        "offered. Asked for one, say this business does not offer it and name the closest "
+        "listed service, if there is one. Never name a service or branch that is not listed, "
+        "nor a person not named here. "
         "Never offer a service marked not bookable; say it cannot be booked right now. "
-        "If these facts and the tools do not say (parking, products, a provider's experience, a "
-        "discount), say you do not have that information and offer to pass the question to the "
-        "business with escalate_to_human. Never guess.",
+        "If these facts do not say (parking, products, a provider's experience, a discount), "
+        "search the business's own text with search_knowledge when you have it. If that finds "
+        "nothing either, say you do not have that information and offer to pass the question to "
+        "the business with escalate_to_human. Never guess.",
     ]
     return "\n".join(lines)
 

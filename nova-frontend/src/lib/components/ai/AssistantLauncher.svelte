@@ -82,7 +82,7 @@
 		if (event.key === 'Escape' && open) open = false;
 	}
 
-	/** @param {{ sessionId: string, message: string, locale: string, confirmHoldToken: string|null }} params */
+	/** @param {{ sessionId: string, message: string, locale: string, confirmHoldToken: string|null, signal: AbortSignal }} params */
 	function sendToMarketplace(params) {
 		return sendMarketplaceMessage(params);
 	}

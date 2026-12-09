@@ -1,7 +1,7 @@
 """Shared conventions for external system adapters (WhatsApp, Moyasar, ...).
 
 Each integration defines:
-- A `Protocol` describing only the operations NOVA actually calls, not the
+- A `Protocol` describing only the operations Nuvyra actually calls, not the
   vendor's full API surface.
 - A placeholder adapter that raises `IntegrationNotConfiguredError` until a
   real implementation exists, so the app runs and is developable without any

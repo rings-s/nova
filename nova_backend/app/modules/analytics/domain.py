@@ -292,8 +292,8 @@ CHARTS: dict[ChartId, ChartDefinition] = dict(
         _chart(
             ChartId.NOVA_CHARGES,
             ChartKind.STACKED_BAR,
-            ("NOVA charges by month", "رسوم نوفا الشهرية"),
-            ("What did NOVA invoice each month?", "كم فوترت نوفا في كل شهر؟"),
+            ("Nuvyra charges by month", "رسوم نوفيرا الشهرية"),
+            ("What did Nuvyra invoice each month?", "كم فوترت نوفيرا في كل شهر؟"),
         ),
         _chart(
             ChartId.COMMISSION_BY_CLASS,
@@ -315,7 +315,7 @@ def parse_chart_id(value: str) -> ChartId:
 
 #: Bilingual names for `BookingSource` values, for breakdowns and charts.
 SOURCE_LABELS: dict[str, tuple[str, str]] = {
-    "marketplace": ("NOVA marketplace", "سوق نوفا"),
+    "marketplace": ("Nuvyra marketplace", "سوق نوفيرا"),
     "direct_link": ("Your booking link", "رابط الحجز الخاص بك"),
     "whatsapp": ("WhatsApp", "واتساب"),
     "walk_in": ("Walk-in", "حضور مباشر"),

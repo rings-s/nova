@@ -5,7 +5,7 @@ export const LAYOUT = {
 	"Pricing": "الأسعار",
 	"Book a treatment": "احجز جلسة",
 	"Signed out.": "تم تسجيل الخروج.",
-	"NOVA home": "الصفحة الرئيسية لـ NOVA",
+	"Nuvyra home": "الصفحة الرئيسية لـ Nuvyra",
 	"Main navigation": "التنقل الرئيسي",
 	"Mobile navigation": "قائمة التنقل",
 	"Dashboard": "لوحة التحكم",
@@ -20,7 +20,7 @@ export const LAYOUT = {
 	"Product": "المنتج",
 	"Account": "الحساب",
 	"Bookings, walk-ins and payments for salons, spas, massage centres and beauty clinics in the GCC.": "الحجوزات وطوابير الانتظار والمدفوعات للصالونات والسبا ومراكز المساج وعيادات التجميل في الخليج.",
-	"© {year} NOVA. All rights reserved.": "© {year} NOVA. جميع الحقوق محفوظة.",
+	"© {year} Nuvyra. All rights reserved.": "© {year} Nuvyra. جميع الحقوق محفوظة.",
 	"Operate": "التشغيل",
 	"Business": "النشاط",
 	"Overview": "نظرة عامة",
@@ -46,5 +46,8 @@ export const LAYOUT = {
 	"Close account menu": "إغلاق قائمة الحساب",
 	"Preferences": "التفضيلات",
 	"Collapse sidebar": "طي القائمة الجانبية",
-	"Expand sidebar": "توسيع القائمة الجانبية"
+	"Expand sidebar": "توسيع القائمة الجانبية",
+	"For businesses": "للأنشطة التجارية",
+	"Card details never reach Nuvyra. Messages are sent over WhatsApp only to customers who agreed to receive them.": "بيانات البطاقات لا تصل إلى نوفيرا. ولا تُرسَل الرسائل عبر واتساب إلا للعملاء الذين وافقوا على استلامها.",
+	"Every plan starts with a 7-day free trial.": "كل باقة تبدأ بتجربة مجانية لمدة 7 أيام."
 };

@@ -11,7 +11,7 @@
  * wrong day for a viewer far from Asia/Riyadh.
  */
 import { getAvailability } from '../../api/booking.js';
-import { getPublicAvailability } from '../../api/discovery.js';
+import { getPublicAvailability, getPublicVisitAvailability } from '../../api/discovery.js';
 import { dateKey, DEFAULT_TIMEZONE } from '../../utils/datetime.js';
 
 /** @typedef {import('../../api/booking.js').AvailableSlot|import('../../api/discovery.js').PublicSlot} Slot */
@@ -66,6 +66,44 @@ async function fetchPublicSlots(slug, serviceId, dateFrom, dateTo) {
 	for (let page = 0; page < MAX_PUBLIC_PAGES; page++) {
 		const result = await getPublicAvailability(slug, serviceId, { dateFrom: from, dateTo });
 		slots.push(...result.slots);
+		if (!result.more_from) break;
+		from = startOfDay(result.more_from);
+		if (from >= dateTo) break;
+	}
+	return slots;
+}
+
+/**
+ * A visit start time as a slot (ADR-0023), so the calendar and the time modal
+ * show it like any other: it spans the whole visit, names every stylist in
+ * order, and keeps its legs for booking.
+ * @typedef {import('../../api/discovery.js').PublicSlot & { legs: import('../../api/discovery.js').PublicSlot[] }} VisitSlot
+ */
+
+/**
+ * Every start time in the window for the services back to back, paged like
+ * `fetchPublicSlots`.
+ * @param {string} slug @param {string[]} serviceIds @param {string} dateFrom @param {string} dateTo
+ * @returns {Promise<VisitSlot[]>}
+ */
+export async function fetchVisitSlots(slug, serviceIds, dateFrom, dateTo) {
+	/** @type {VisitSlot[]} */
+	const slots = [];
+	let from = dateFrom;
+	for (let page = 0; page < MAX_PUBLIC_PAGES; page++) {
+		const result = await getPublicVisitAvailability(slug, serviceIds, { dateFrom: from, dateTo });
+		for (const visit of result.visits) {
+			const names = (/** @type {'provider_name_en'|'provider_name_ar'} */ key) =>
+				[...new Set(visit.legs.map((leg) => leg[key]))].join(' → ');
+			slots.push({
+				...visit.legs[0],
+				starts_at: visit.starts_at,
+				ends_at: visit.ends_at,
+				provider_name_en: names('provider_name_en'),
+				provider_name_ar: names('provider_name_ar'),
+				legs: visit.legs
+			});
+		}
 		if (!result.more_from) break;
 		from = startOfDay(result.more_from);
 		if (from >= dateTo) break;

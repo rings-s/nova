@@ -16,7 +16,7 @@ class PhoneNumberTakenError(ConflictError):
     code = "phone_number_taken"
 
     def __init__(self, number: str) -> None:
-        super().__init__(f"The number {number} is already a NOVA phone line.")
+        super().__init__(f"The number {number} is already a Nuvyra phone line.")
 
 
 class CallNotFoundError(NotFoundError):

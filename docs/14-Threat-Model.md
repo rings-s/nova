@@ -1,7 +1,7 @@
 ---
 title: Threat Model
 created: 2026-09-15
-project: NOVA
+project: Nuvyra
 type: security
 status: current
 tags: [security, threat-model, stride, trust-boundaries, multi-tenancy, appsec]
@@ -23,7 +23,7 @@ related_code:
 # Threat Model
 
 > [!important] Purpose
-> How NOVA defends itself, boundary by boundary: who can reach what, what stops them, and where
+> How Nuvyra defends itself, boundary by boundary: who can reach what, what stops them, and where
 > that stops short. It ends in a findings register (§6) and in security requirements (§8) written so
 > that each one can become a test. Use it before adding a public route, a new RLS window, an
 > integration, an agent tool or a secret. Section 10 says when to update it.
@@ -109,7 +109,7 @@ graph LR
     subgraph Edge[Cloudflare edge]
         CF[TLS, tunnel]
     end
-    subgraph Host[Local NOVA host - compose network]
+    subgraph Host[Local Nuvyra host - compose network]
         CFD[cloudflared]
         API[backend - uvicorn]
         WRK[worker - ARQ]
@@ -144,7 +144,7 @@ graph LR
 | TB4 | Process → Postgres        | API, worker                        | `nova_app` (NOSUPERUSER, NOBYPASSRLS)          | forced RLS; `SET LOCAL` scope; three windows (§5.4)                                      | `tests/test_row_level_security.py`, `enforce_rls_role`         |
 | TB5 | Process → Redis           | API, worker                        | `REDIS_PASSWORD`                               | none beyond the password                                                                 | —                                                              |
 | TB6 | Outbox → handlers         | worker                             | process identity                               | `worker/outbox.py`, `handlers.py` dedupe keys                                            | `tests/test_payment_and_outbox.py`                             |
-| TB7 | NOVA ↔ third parties      | payments, media, messages          | API keys, basic auth; the webhook signature    | `integrations/*`                                                                         | adapter tests                                                  |
+| TB7 | Nuvyra ↔ third parties      | payments, media, messages          | API keys, basic auth; the webhook signature    | `integrations/*`                                                                         | adapter tests                                                  |
 | TB8 | User text ↔ model ↔ tools | AI chat                            | the caller's principal, carried into each tool | per-agent tool allowlist, per-row guards, usage limits, grounding validator              | `tests/modules/ai_agents/`                                     |
 | TB9 | Source → build → deploy   | commits, CI, images, env files     | GitHub account; file permissions               | `Makefile` secret generation; `.gitignore`                                               | CI (no security gates yet)                                     |
 
@@ -218,7 +218,7 @@ E elevation of privilege. "Ref" points at §6 (TM-xx) or §8 (SR-xx).
 | I   | Public availability as an occupancy oracle                                                    | 20 requests a minute per IP; 14-day window                                   | accepted (ADR-0010), weakened by TM-02        | TM-02 |
 | D   | Credential stuffing; locking a victim out with 20 failures                                    | per-IP and per-account-per-client limits; the lock                           | weakened by TM-02                             | TM-02 |
 | D   | Unauthenticated webhook reads the whole body; no rate limit                                   | signature check after the read                                               | open                                          | TM-10 |
-| R   | Referral clicks recorded by NOVA's own client decide 35% commission                           | hashed token row with a timestamp and the booking that claimed it (ADR-0010) | a salon can dispute but cannot verify a click | TM-12 |
+| R   | Referral clicks recorded by Nuvyra's own client decide 35% commission                           | hashed token row with a timestamp and the booking that claimed it (ADR-0010) | a salon can dispute but cannot verify a click | TM-12 |
 
 ### 5.3 TB3: Principal → tenant
 
@@ -264,13 +264,13 @@ E elevation of privilege. "Ref" points at §6 (TM-xx) or §8 (SR-xx).
 | D   | Poison event blocks the queue                  | per-event transaction, retry schedule, dead-letter log                                           | closed                                                                          | —     |
 | R   | Commission accrued or reversed without a trace | `CommissionAccrued` / `CommissionReversed` events; lines are immutable with offsetting reversals | closed                                                                          | —     |
 
-### 5.7 TB7: NOVA ↔ third parties
+### 5.7 TB7: Nuvyra ↔ third parties
 
 |     | Threat                                                                                                                                                                                                     | Current control                                           | Residual                                                                                                                                                               | Ref   |
 | :-- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---- |
-| E   | **Browser uploads to Nextcloud need Nextcloud credentials.** `upload_url` is the service account's WebDAV path. NOVA's `upload_token` is checked only by NOVA, at `complete`, and Nextcloud never sees it. | none                                                      | **open, high (design)**. The only way to make the flow work as written is to give browsers the service account, which can read, write and delete every tenant's media. | TM-05 |
+| E   | **Browser uploads to Nextcloud need Nextcloud credentials.** `upload_url` is the service account's WebDAV path. Nuvyra's `upload_token` is checked only by Nuvyra, at `complete`, and Nextcloud never sees it. | none                                                      | **open, high (design)**. The only way to make the flow work as written is to give browsers the service account, which can read, write and delete every tenant's media. | TM-05 |
 | I   | Public share links permanent: `expires_days` is never sent, each call creates a new share, deleting an asset revokes nothing, and nothing ever calls `purge_deleted`                                       | staff-only route with a write rate limit                  | open                                                                                                                                                                   | TM-06 |
-| T   | One Nextcloud account for all tenants; the path prefix is the only isolation                                                                                                                               | `assert_path_belongs_to_tenant` in NOVA                   | one credential exposes every tenant                                                                                                                                    | TM-05 |
+| T   | One Nextcloud account for all tenants; the path prefix is the only isolation                                                                                                                               | `assert_path_belongs_to_tenant` in Nuvyra                   | one credential exposes every tenant                                                                                                                                    | TM-05 |
 | T   | Uploaded bytes not what was declared (HTML as `image/png`); PDFs accepted                                                                                                                                  | content type from an allowlist, as the client declared it | low; depends on Nextcloud's serving headers                                                                                                                            | TM-18 |
 | S/T | Messages sent under a salon's WhatsApp number to any phone a staff member typed, with consent the staff member asserted                                                                                    | per-principal write limit; consent flags                  | low                                                                                                                                                                    | TM-17 |
 | S   | Future WhatsApp delivery-receipt webhook                                                                                                                                                                   | not implemented (`mark_delivery_status` has no route)     | requirement before it ships                                                                                                                                            | SR-21 |
@@ -292,7 +292,7 @@ E elevation of privilege. "Ref" points at §6 (TM-xx) or §8 (SR-xx).
 | :-- | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------- | :----------------------- |
 | I   | Secrets in a public repository       | `.env.example` holds no values; `make infra/.env` generates them; history holds rotated secrets (SEC-01)            | no secret scanning                                                   | TM-13                    |
 | T   | Vulnerable or compromised dependency | `uv.lock`, `UV_FROZEN=1`                                                                                            | no SCA, SAST or SBOM; actions pinned by tag; no `permissions:` block | TM-13                    |
-| T   | Base image drift                     | none: `python:3.13-slim`, `postgres:16`, `redis:7-alpine` and `cloudflare/cloudflared:latest` are tags, not digests | open                                                                 | TM-13                    |
+| T   | Base image drift                     | none: `python:3.13-slim`, `pgvector/pgvector:pg18`, `redis:7-alpine` and `cloudflare/cloudflared:latest` are tags, not digests | open                                                                 | TM-13                    |
 | R   | Red CI becomes normal                | —                                                                                                                   | `alembic check` fails on known drift, so the migrations job is red   | tracked in the DB review |
 | I   | Debug logging in production          | —                                                                                                                   | `Settings.debug` defaults to `True`                                  | TM-19                    |
 
@@ -326,7 +326,8 @@ privilege escalation. Evidence is `live`, `code` or `design` (see the top of thi
 | TM-18 | Low                                   | Uploaded bytes are not checked against the declared type                                                           | code                  |
 | TM-19 | Low                                   | No hardening headers; `debug` defaults to true; correlation ids unvalidated                                        | code                  |
 | TM-20 | Info                                  | Ollama unauthenticated, models pinned by tag, no inference concurrency cap per tenant                              | design                |
-| TM-21 | Medium — mitigated 2026-10-22         | Sara's phone line (ADR-0017): caller ID is forgeable, and Unifonic's webhooks carry no Authorization header        | design                |
+| TM-21 | Medium — mitigated 2026-12-09         | Sara's phone line (ADR-0017, ADR-0025): caller ID is forgeable; Telnyx's webhooks carry a signature, no auth header | design                |
+| TM-22 | Medium — mitigated 2026-12-09         | Owner accounts on a password alone; no account recovery (ADR-0024: TOTP, emailed reset link)                      | code                  |
 
 ### TM-01: An unverified phone number claims another person's customer record
 
@@ -521,10 +522,10 @@ if user is None or user.email_verified_at is None:
   `manager` carries per `_ROLE_PERMISSIONS`, alongside `REFUND_PAYMENTS`.
 
 - **Fixed, 2026-09-15 — the second option above, not the first:** an invite-token flow
-  (`membership_invites`) replaced grant-by-email rather than adding email verification. NOVA has
+  (`membership_invites`) replaced grant-by-email rather than adding email verification. Nuvyra has
   no email-sending integration at all (only Moyasar, Nextcloud, WhatsApp, and the Cloudflare
   tunnel), so "verify an email" would have meant building one from nothing; a token is the
-  standard invite-link model (Slack, GitHub) and needs no delivery channel of NOVA's own.
+  standard invite-link model (Slack, GitHub) and needs no delivery channel of Nuvyra's own.
   - `POST /memberships` no longer resolves `users.find_by_email` at all — it creates a
     `MembershipInvite` (tenant-owned, RLS-forced) with a random 32-byte token and returns the
     token once, in the response. Relaying it to the actual person is the inviter's job, by
@@ -572,7 +573,7 @@ if user is None or user.email_verified_at is None:
 | TM-10 | `payment/router.py:202` `await request.body()` before verification; no body cap anywhere                                                                            | A pure ASGI middleware refusing `Content-Length` over 1 MB (64 KB on `/webhooks/*`) and counting streamed bytes; an IP rate limit on the webhook                                     |
 | TM-11 | `POST /tenants` open to any account; `is_listed` defaults to true                                                                                                   | List a business only after verification (commercial registration, phone); hold payouts until the payout destination is verified                                                      |
 | TM-12 | refunds, role changes, grants, consent updates, staff cancellations and plan changes leave only logs                                                                | An append-only `audit_events` table with actor, tenant, action, target, before and after, written in the same transaction; no UPDATE or DELETE grant to `nova_app`                   |
-| TM-13 | `.github/workflows/ci.yml`; image tags in `Dockerfile` and compose                                                                                                  | pip-audit or osv-scanner on `uv.lock`; gitleaks over full history; Semgrep rules for NOVA invariants; `permissions: contents: read`; actions and images pinned by digest; Dependabot |
+| TM-13 | `.github/workflows/ci.yml`; image tags in `Dockerfile` and compose                                                                                                  | pip-audit or osv-scanner on `uv.lock`; gitleaks over full history; Semgrep rules for Nuvyra invariants; `permissions: contents: read`; actions and images pinned by digest; Dependabot |
 | TM-14 | compose has volumes and no backup                                                                                                                                   | A nightly encrypted `pg_dump` off-host, with a restore rehearsal that runs the test suite against the restored copy                                                                  |
 | TM-15 | `identity/router.py:78` `get_tenant` returns `phone`; catalog `get_*` / `list_*` do not filter unlisted or inactive rows; `booking/router.py:198` provider schedule | `require_staff` on tenant detail, catalog management reads and schedules; customers use discovery's projection                                                                       |
 | TM-16 | `arq_worker.py` ticket expiry, hold, key and media sweeps write under the bypass; `outbox.py:92` runs handlers bypassed when `tenant_id` is None                    | Read candidates bypassed, then write per tenant (the CLAUDE.md pattern); switch the bypass off before running handlers for a tenant-less event                                       |
@@ -583,7 +584,14 @@ if user is None or user.email_verified_at is None:
 
 ### TM-21: Sara's phone line
 
-Not yet tested live. What `call_center` does for each threat (ADR-0017), and what is still open:
+Not yet tested live. What `call_center` does for each threat (ADR-0017; the carrier is Telnyx since
+ADR-0025), and what is still open:
+
+- **A forged call event.** Every voice webhook carries Telnyx's Ed25519 signature over its
+  timestamp and raw body, checked against `TELNYX_PUBLIC_KEY` before anything in it is read; a
+  timestamp more than five minutes off is refused, which bounds replay. Without the key every
+  webhook is refused. Within the window, a replayed event is the event already answered: the call
+  remembers it, and every command's `command_id` is derived from it, which Telnyx deduplicates.
 
 - **A forged caller ID reads or cancels someone's booking.** Caller ID only finds the customer to
   book for. Every tool that reads or offers to change a booking refuses until the caller types a
@@ -593,15 +601,16 @@ Not yet tested live. What `call_center` does for each threat (ADR-0017), and wha
   would be. The booking is a draft that the business or a deposit confirms. Turns are capped per
   call (`VOICE_MAX_TURNS_PER_CALL`). Open: a service principal's holds are not capped per
   customer, as a self-service customer's are.
-- **A leaked line or turn URL.** The line URL is an HMAC over tenant, line and `token_version`;
-  `POST …/lines/{id}/rotate` revokes it. A turn URL is a 2-hour purpose token for one call. The path's
-  tenant scopes RLS before anything is read, so a token under another tenant finds nothing (404).
+- **A leaked line or call URL.** Useless without Telnyx's signature, and on top of it: the line URL
+  is an HMAC over tenant, line and `token_version`; `POST …/lines/{id}/rotate` revokes it. A call's
+  events URL is a 2-hour purpose token for one call. The path's tenant scopes RLS before anything is
+  read, so a token under another tenant finds nothing (404).
 - **A spoken "yes" planted to book.** The keypad books; the model never sees a key, and a spoken
   yes is refused with `not_confirmed`, as in chat (ADR-0015).
 - **Toll fraud and harassment by reminder calls.** Calls go only to the number on file, only with
   `voice_consent`, only GCC numbers, during 10:00–21:00 in the branch's timezone, at most once per
   booking and `VOICE_REMINDER_DAILY_CAP` a day per business.
-- **Sara's voice clips** (`GET /webhooks/voice/audio/{key}.wav`) are public, because Unifonic
+- **Sara's voice clips** (`GET /webhooks/voice/audio/{key}.wav`) are public, because Telnyx
   fetches them without auth. The key is an HMAC of voice and words under a purpose key, so a clip
   is found only through the reply that linked it. Clips expire with `VOICE_TTS_CACHE_SECONDS`. A
   reminder's clip carries a customer's name and appointment, as the call itself does.
@@ -610,8 +619,35 @@ Not yet tested live. What `call_center` does for each threat (ADR-0017), and wha
   the outcome.
 - **The speech server** (vLLM-Omni) has no authentication of its own: keep it off the public
   network, or put `VOICE_TTS_API_KEY` behind a proxy.
-- **Open.** No per-IP rate limit on the voice webhooks (as TM-10 for Moyasar). Unifonic's
-  source addresses are not allowlisted.
+- **Telnyx's error details stay out of the logs.** A refused command or message logs Telnyx's
+  error codes and titles only: an error's `detail` can quote the request, and with it a customer's
+  phone number.
+- **Open.** No per-IP rate limit on the voice webhooks (as TM-10 for Moyasar), though an unsigned
+  request is refused before any database read. Telnyx's source addresses are not
+  allowlisted.
+
+### TM-22: Owner accounts on a password alone, and no way back from a lost password
+
+ADR-0024. What holds, and what is open:
+
+- **A guessed or phished owner password.** Owners, managers and superusers must have TOTP on
+  before any business or console route answers them (403 `mfa_enrollment_required`). A code is
+  accepted once (the last used time step is kept), within ±30 s; wrong codes are limited per
+  account and count towards the lockout. The `mfa_token` between the two steps is a 5-minute
+  purpose token bound to `token_version`.
+- **A stolen session turns the second factor off.** Disabling needs the password and a code.
+- **The users table leaks.** It holds no TOTP secret (derived from `SECRET_KEY` and a nonce) and
+  only SHA-256 of the random recovery codes. A leak of both the table and `SECRET_KEY` (TM-03)
+  still yields every secret.
+- **The reset form finds accounts.** One answer for every address, 3 an hour per address plus the
+  per-IP limit, and the email is sent by the worker, so timing says nothing either.
+- **A reset link is replayed or leaks later.** It works once (it is bound to the password hash it
+  was issued against), expires in 30 minutes, and the page removes it from the address bar. Using
+  it signs every device out and emails the owner. The link travels by email, a front channel: it
+  carries no claim but the account id and the fingerprint.
+- **Open.** Support's `make mfa-reset` trusts whoever asks support; the process for proving the
+  owner is who they say is not written down. No WebAuthn; no email verification at sign-up (TM-04
+  closed the staff path, not this).
 
 ---
 
@@ -649,7 +685,7 @@ Each requirement names the test that proves it. "New" means that test does not e
 | SR-14 | A new business is not listed until verified, and no payout is settled to an unverified destination.                                                                                        | New: `tests/modules/discovery/` and `tests/modules/billing/`                                                                                |
 | SR-15 | Which tenant routes a customer principal can call is an explicit allowlist; tenant contact details, unlisted catalog rows and schedules require staff.                                     | Extend `tests/test_route_guards.py` with `CUSTOMER_REACHABLE_ROUTES`                                                                        |
 | SR-16 | Maintenance writes run per tenant, and the dispatcher never runs a handler with the bypass on.                                                                                             | New: `tests/test_worker_jobs.py` asserts `app.bypass_rls` is off inside handlers                                                            |
-| SR-17 | CI fails on a known-vulnerable locked dependency, a committed secret, or a Semgrep rule for NOVA's invariants; workflows are least-privilege; actions and images are pinned by digest.     | `.github/workflows/ci.yml`                                                                                                                  |
+| SR-17 | CI fails on a known-vulnerable locked dependency, a committed secret, or a Semgrep rule for Nuvyra's invariants; workflows are least-privilege; actions and images are pinned by digest.     | `.github/workflows/ci.yml`                                                                                                                  |
 | SR-18 | A nightly encrypted database backup is restored and tested on a schedule.                                                                                                                  | Restore runbook plus a scheduled job (docs/09 #20)                                                                                          |
 | SR-19 | Ollama is reachable only from the backend; models are pinned by digest; inference is capped per tenant.                                                                                    | Deployment checklist; a service test for the per-tenant semaphore                                                                           |
 | SR-20 | Responses carry `X-Content-Type-Options: nosniff`, and `Cache-Control: no-store` on auth and money routes; `debug` defaults to false; correlation ids are validated.                       | New: `tests/test_security_headers.py`                                                                                                       |

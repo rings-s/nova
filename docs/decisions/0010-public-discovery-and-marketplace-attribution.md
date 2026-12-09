@@ -7,7 +7,7 @@ Accepted — 2026-08-21
 ## Context
 
 `docs/09` #3 requires that "a customer can discover a business and book a service". Only the
-second half existed. Every route in NOVA was nested under `/tenants/{tenant_id}`, and
+second half existed. Every route in Nuvyra was nested under `/tenants/{tenant_id}`, and
 `tests/test_customer_journey.py` began each journey already holding a tenant id — which is
 precisely what a customer discovering a salon does not have. There was no way to answer "which
 salons near me do balayage", and therefore no way to reach a booking without being told where to
@@ -103,7 +103,7 @@ those invoices.
 ### Attribution is resolved in the service, not the router
 
 `resolve_booking_source` stays exactly as ADR-0008 left it — a client still may not declare
-`MARKETPLACE`. The marketplace does not declare it either; it presents a credential NOVA issued.
+`MARKETPLACE`. The marketplace does not declare it either; it presents a credential Nuvyra issued.
 
 Verification needs the business id, which is not known until `create()` reads the location, so
 it happens there rather than in the router. That keeps `source` written exactly once, at
@@ -111,14 +111,14 @@ construction, which is what ADR-0008 means by immutable.
 
 Only the unattributed `DIRECT_LINK` default is ever upgraded. A booking declared `whatsapp`,
 `walk_in` or `reception` came through a channel the salon owns, and a stray token must not
-re-label it as one NOVA is owed 35% on. Staff booking on behalf is `RECEPTION` before
+re-label it as one Nuvyra is owed 35% on. Staff booking on behalf is `RECEPTION` before
 attribution is consulted at all.
 
 ### Every ambiguous case still resolves in the salon's favour
 
 A token that is absent, unknown, expired, or issued for a different business is simply not a
 marketplace booking. `docs/11` §3 names the opposite mistake a P1 — "a customer is charged as
-'new' exactly once, per business, forever" — so under-charging NOVA is the cheap failure and
+'new' exactly once, per business, forever" — so under-charging Nuvyra is the cheap failure and
 the direction every branch leans.
 
 The `business_id` check matters most: without it, a customer could click a listing that costs
@@ -127,9 +127,9 @@ attempt by hand.
 
 ### Authentication: the one carve-out, and what pays for it
 
-ADR-0006 established that NOVA fails closed and every endpoint requires a bearer token. A
+ADR-0006 established that Nuvyra fails closed and every endpoint requires a bearer token. A
 marketplace a customer must log in to browse is not a marketplace, so discovery is the exception.
-It is bounded by: read-only but for the referral row, which describes NOVA's own behaviour and
+It is bounded by: read-only but for the referral row, which describes Nuvyra's own behaviour and
 touches nothing a business owns; published rows only, enforced twice; per-IP rate limits, since
 there is no principal to limit by, tightest on availability; and a curated projection — branch
 phone numbers appear on a storefront, which is the salon's shop window, and never in search
@@ -137,7 +137,7 @@ results, which is the scrape ADR-0007 found on the old unauthenticated `GET /ten
 
 ## Consequences
 
-- **`MARKETPLACE` can now be written.** The first path in NOVA that can produce a chargeable
+- **`MARKETPLACE` can now be written.** The first path in Nuvyra that can produce a chargeable
   booking. Billing needed no changes: `classify_commission` already handled the value.
 - Public availability is an occupancy oracle for anyone willing to poll it — free slots are the
   inverse of a provider's calendar. The rate limit bounds this rather than closing it, which is
@@ -198,5 +198,5 @@ Whether a customer is new to a business is settled by a unique index at completi
 P1.
 
 **Require authentication to browse** — rejected. It inverts the funnel the commercial model
-depends on: a customer would have to sign up before they could see whether NOVA has anything
+depends on: a customer would have to sign up before they could see whether Nuvyra has anything
 they want.

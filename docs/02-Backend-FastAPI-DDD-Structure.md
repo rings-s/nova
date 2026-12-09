@@ -1,7 +1,7 @@
 ---
 title: Backend FastAPI DDD Structure
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: backend
 status: design
 tags: [fastapi, ddd, python, pydantic]
@@ -10,7 +10,7 @@ tags: [fastapi, ddd, python, pydantic]
 # Backend: FastAPI & Domain-Driven Design
 
 > [!important] Core Philosophy
-> FastAPI is merely the delivery mechanism (HTTP/WebSockets). The **Domain** is the heart of NOVA. Infrastructure and AI frameworks must never leak into the Domain layer.
+> FastAPI is merely the delivery mechanism (HTTP/WebSockets). The **Domain** is the heart of Nuvyra. Infrastructure and AI frameworks must never leak into the Domain layer.
 
 ## Directory Structure
 
@@ -252,7 +252,7 @@ Even inside a vertical slice, dependencies point **inward**: `router.py` ➡️ 
 >   `app/integrations/storage`. There is no signed direct-to-storage upload and no webhook.
 >   Photos are served by `GET /api/v1/discovery/photos/{photo_id}/{variant}`.
 
-## 5. Why this structure wins for NOVA
+## 5. Why this structure wins for Nuvyra
 
 1. **Speed:** Developers open _one_ folder to fix a bug in the Queue system.
 2. **Safety:** Domain rules for Payments cannot accidentally be bypassed by the AI Agent, because the AI Agent must use the Payment Slice's public service interface.

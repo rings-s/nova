@@ -1,7 +1,7 @@
 ---
 title: Pricing and Subscriptions
 created: 2026-08-14
-project: NOVA
+project: Nuvyra
 type: billing
 status: design
 tags: [pricing, subscriptions, commission, billing, marketplace]
@@ -15,15 +15,15 @@ related_code:
 # Pricing and Subscriptions
 
 > [!important] Goal
-> Define what a business pays NOVA, when it is charged, and what it is never charged for.
+> Define what a business pays Nuvyra, when it is charged, and what it is never charged for.
 
-NOVA follows the Treatwell commercial model: the software is cheap, the marketplace is
-performance-priced. A business pays for new customers NOVA brings it, and pays nothing on the
+Nuvyra follows the Treatwell commercial model: the software is cheap, the marketplace is
+performance-priced. A business pays for new customers Nuvyra brings it, and pays nothing on the
 customers it already had.
 
 ## Goals
 
-- Charge commission only on customers NOVA introduced.
+- Charge commission only on customers Nuvyra introduced.
 - Charge 0% on every repeat booking, forever.
 - Charge 0% on every direct booking — own link, WhatsApp, walk-in, phone.
 - Keep the subscription low enough that a solo provider can start at zero.
@@ -48,8 +48,8 @@ Everything else is free.
 |                               | **Solo**               | **Studio**                       | **Chain**                        |
 | ----------------------------- | ---------------------- | -------------------------------- | -------------------------------- |
 | For                           | One provider, no staff | Salon or spa, unlimited staff    | Multi-location groups            |
-| Subscription                  | **400 SAR / month**    | **600 SAR / month**              | **1,200 SAR / month per location** |
-| Annual                        | 4,000 SAR / year (2 months free) | 6,000 SAR / year (2 months free) | 12,000 SAR / year per location (2 months free) |
+| Subscription                  | **700 SAR / month**    | **900 SAR / month**              | **1,500 SAR / month per location** |
+| Annual                        | 7,000 SAR / year (2 months free) | 9,000 SAR / year (2 months free) | 15,000 SAR / year per location (2 months free) |
 | New marketplace client        | 35%                    | 30%                              | 25%                              |
 | Repeat booking                | **0%**                 | **0%**                           | **0%**                           |
 | Direct booking                | **0%**                 | **0%**                           | **0%**                           |
@@ -88,9 +88,9 @@ processing fees on the tenant invoice.
 
 The rules that decide whether a booking is billable:
 
-1. **First booking through the NOVA marketplace** by a customer the business has no prior booking with → commission applies.
+1. **First booking through the Nuvyra marketplace** by a customer the business has no prior booking with → commission applies.
 2. **Every later booking by that customer** → 0%, regardless of channel, regardless of how much time passes.
-3. **Booking through the business's own NOVA link, WhatsApp, QR, or walk-in queue** → 0%, even on the first visit.
+3. **Booking through the business's own Nuvyra link, WhatsApp, QR, or walk-in queue** → 0%, even on the first visit.
 4. **Attribution window:** a marketplace click attributes for 30 days. A booking outside the window with no prior marketplace touch is direct.
 5. **Cancelled or no-show booking** → no commission. Commission accrues on `COMPLETED`.
 6. **Refunded booking** → commission reversed on the next invoice.
@@ -109,7 +109,7 @@ from enum import StrEnum
 
 
 class BookingSource(StrEnum):
-    MARKETPLACE = "marketplace"       # NOVA discovery, search, or listing
+    MARKETPLACE = "marketplace"       # Nuvyra discovery, search, or listing
     DIRECT_LINK = "direct_link"       # business's own booking page
     WHATSAPP = "whatsapp"             # business WhatsApp number
     WALK_IN = "walk_in"               # queue ticket at the counter
@@ -140,7 +140,7 @@ booking completion, and stored on the commission line — never recomputed from 
 > and the window before it writes `MARKETPLACE`.
 >
 > `resolve_booking_source` still refuses to let a client _declare_ the value — the marketplace
-> presents a credential NOVA issued rather than asserting a source, so the claim stays
+> presents a credential Nuvyra issued rather than asserting a source, so the claim stays
 > server-side and falsifiable, which is what ADR-0008 required. Every unverifiable case still
 > falls back to a free channel, per the P1 rule above.
 
@@ -268,7 +268,7 @@ class InvoiceOut(ApiSchema):
 6. Still unpaid at day 21 → marketplace listing hidden. The calendar, queue, and existing bookings keep working.
 
 > [!danger] Never break the salon's day
-> Non-payment removes NOVA's marketing, never the business's operations. Existing bookings,
+> Non-payment removes Nuvyra's marketing, never the business's operations. Existing bookings,
 > tickets, and check-ins always run.
 
 > [!note] Implementation status
@@ -304,23 +304,42 @@ class InvoiceOut(ApiSchema):
 
 ## 8. Payouts
 
-- Customer prepayments are collected by NOVA and paid out **daily**.
+- Customer prepayments are collected by Nuvyra and paid out **daily**.
 - Payout = collected amount − 2.5% processing − commission due.
 - Commission is netted at payout where a prepayment exists; otherwise it is invoiced monthly.
 - Every payout references its bookings and is exportable as CSV for the business's accountant.
 
 > [!note] Implementation status
 > `settle_daily_payouts` (ARQ, 04:00 daily) settles the day that just ended, one row per
-> `(business_id, payout_date)`. It reads the day's captures net of same-day refunds, resolves each
-> booking's business through `BookingService`, and nets only commission that is still owed — a
-> line whose booking was refunded is no longer billable, so its commission is not deducted.
+> `(business_id, payout_date)`, resolving each booking's business through `BookingService`:
 >
-> **The 2.5% is charged here and only here.** §1 puts the processing fee in the monthly bill and
-> this section deducts it from each payout; doing both would bill every prepaid booking twice.
-> This section wins, being the more specific rule and the one the salon sees on the settlement it
-> actually receives, so invoices carry 0.00 processing. `close_period` keeps a `processing_base`
-> parameter for the case this section does not cover — online payment through a gateway NOVA does
-> not settle, where there is no payout to net against — and nothing passes it today.
+> ```
+> payout = captures (gross) − 2.5% processing − commission netted
+>          + commission credited − refunds made that day − shortfall carried in
+> ```
+>
+> - **Captures are paid out gross; a refund comes off the payout for the day it is made**
+>   (`refunds_clawed_back`). A refund after the money was paid out is therefore recovered, and a
+>   day's figure never changes once the day is over. A payout never goes below zero: the shortfall
+>   is `carried_out` and the next payout deducts it first (`carried_in`). The 2.5% is on the gross
+>   capture, so a refund does not return it.
+> - **Each commission line is collected exactly once.** A line the payout nets is marked
+>   (`commission_lines.netted_payout_id`) and the monthly close never charges it; a line the close
+>   already invoiced is never netted. A refund that reverses netted commission is paid back on the
+>   next payout (`commission_credited`).
+> - **The monthly invoice lists what payouts took** — the netted commission and the processing
+>   fees, as `settled_commission_amount` and `settled_processing_amount` — charges 15% VAT on all
+>   of Nuvyra's supply, then deducts `already_settled_amount`. The salon gets a tax invoice for
+>   every charge and pays only the VAT on what was already netted. A month that owes less than
+>   nothing is issued at 0.00 and carries `credit_carried_amount` to the next invoice. ADR-0009
+>   (amendment, 2026-12-02).
+>
+> **The 2.5% is deducted here and only here.** §1 puts the processing fee in the monthly bill and
+> this section deducts it from each payout; doing both would bill every prepaid booking twice. The
+> invoice lists the fee with its VAT but does not charge it again. `close_period` keeps a
+> `processing_base` parameter for the case this section does not cover — online payment through a
+> gateway Nuvyra does not settle, where there is no payout to net against — and nothing passes it
+> today.
 >
 > The CSV export is not built; `GET /billing/payouts` returns the same data as JSON, booking
 > references included.

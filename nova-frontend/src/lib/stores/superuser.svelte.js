@@ -1,5 +1,5 @@
 /**
- * Whether the signed-in account is a NOVA administrator (`users.is_superuser`).
+ * Whether the signed-in account is a Nuvyra administrator (`users.is_superuser`).
  * The token does not say, so this asks `GET /auth/me`, once per account.
  *
  * It only decides whether to *show* the way to `/admin`; every `/admin` route

@@ -74,3 +74,30 @@ def test_an_ipv4_mapped_peer_counts_as_ipv4(trust):
 
 def test_a_request_with_no_address_shares_one_bucket(trust):
     assert client_ip_key(make_request(None)) == "unknown"
+
+
+async def test_analytics_is_charged_per_principal_with_room_for_a_dashboard(monkeypatch):
+    """One `/app/analytics` load asks for about twenty charts. On the shared
+    per-IP `api` bucket a few changes of period answered 429 to every chart, and
+    to every colleague behind the salon's one address."""
+    from uuid import uuid4
+
+    from app.core.exceptions import DomainError
+    from app.core.rate_limit import ANALYTICS_POLICY, DEFAULT_POLICY, RateLimiter
+    from app.modules.analytics.router import router as analytics_router
+
+    dependencies = [d.dependency for d in analytics_router.dependencies]
+    assert throttling.analytics_rate_limit in dependencies
+    assert throttling.default_rate_limit not in dependencies
+    assert ANALYTICS_POLICY.limit >= 10 * 22 > DEFAULT_POLICY.limit
+
+    limiter = RateLimiter()
+    monkeypatch.setattr(throttling, "get_rate_limiter", lambda: limiter)
+    request = make_request("203.0.113.9")
+    owner, manager = SimpleNamespace(subject_id=uuid4()), SimpleNamespace(subject_id=uuid4())
+    for _ in range(ANALYTICS_POLICY.limit):
+        await throttling.analytics_rate_limit(request, owner)
+    with pytest.raises(DomainError):
+        await throttling.analytics_rate_limit(request, owner)
+    # Same address, own budget.
+    await throttling.analytics_rate_limit(request, manager)

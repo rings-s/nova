@@ -9,10 +9,10 @@ follows it.
 
 docs/10 §3 named a roster of seven agents. ADR-0007 left the insights and retention agents
 unavailable because no analytics surface existed; the billing agent shipped later with the billing
-module. Salons need five roles from NOVA's AI: a receptionist, a customer-service agent, an
+module. Salons need five roles from Nuvyra's AI: a receptionist, a customer-service agent, an
 accountant, an analyst and a business manager. Three were put to the product owner:
 
-- the accountant, analyst and manager serve **each salon's own staff**, not NOVA's operators;
+- the accountant, analyst and manager serve **each salon's own staff**, not Nuvyra's operators;
 - the new agents **replace** the old roster, and the old names become aliases;
 - the business manager **advises only**.
 
@@ -48,7 +48,7 @@ can read, not branches spread through a service.
 ### The business manager advises; it never acts
 
 Its only non-read tool, `propose_action`, records a `ProposedAction` of a fixed kind. Each kind maps
-to the endpoint a person would use to apply it, and nothing in NOVA executes it. A schedule change
+to the endpoint a person would use to apply it, and nothing in Nuvyra executes it. A schedule change
 or a hidden listing still goes through the route that enforces staff access, rate limits and
 domain rules. That is where those rules live, and an agent that changed a salon's hours by itself
 would be the first write path to bypass them.
@@ -135,7 +135,7 @@ calls, so a customer's chat can do no more than that customer's requests could.
   who may read it.
 - **Chat is still stateless across turns.** "At most one hold per session" (docs/10 §5) remains
   unenforced.
-- **Analytics across tenants for NOVA's operators is not built.** It needs a platform principal,
+- **Analytics across tenants for Nuvyra's operators is not built.** It needs a platform principal,
   and `bypass_tenant_scope` stays banned on request paths.
 
 ## Alternatives considered

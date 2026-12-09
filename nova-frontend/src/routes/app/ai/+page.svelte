@@ -11,7 +11,9 @@
 	 *   every role with such an agent may read), it is shown locked with the way
 	 *   to upgrade instead of a chat the backend would refuse.
 	 * - Every figure in an answer came from a tool (the grounding guardrail),
-	 *   and the business manager only proposes — nothing here changes data.
+	 *   and the business manager and catalog coach only propose — nothing here
+	 *   changes data. The shift lead needs no permission: it reads only what
+	 *   every member's calendar and queue board show, and names no customer.
 	 * - With the local model server offline the page says so, rather than
 	 *   offering a chat that would only hand off.
 	 */
@@ -41,11 +43,11 @@
 	const PRESENTATION = {
 		accountant_agent: {
 			label: m('Accountant'),
-			blurb: m('What you earned, collected and were paid out, and what NOVA charged.'),
+			blurb: m('What you earned, collected and were paid out, and what Nuvyra charged.'),
 			icon: 'receipt',
 			starters: [
 				m('How much did we earn last month?'),
-				m('What did NOVA charge us this month?'),
+				m('What did Nuvyra charge us this month?'),
 				m('Show me our recent payouts.')
 			]
 		},
@@ -67,6 +69,28 @@
 				m('What should we improve next month?'),
 				m('Where are we losing bookings?'),
 				m('How can we fill our quiet hours?')
+			]
+		},
+		front_desk_agent: {
+			label: m('Shift lead'),
+			blurb: m("Today's appointments, free gaps and the walk-in line. Reads only."),
+			icon: 'clock',
+			starters: [
+				m("Who's next?"),
+				m('Any free gaps this afternoon?'),
+				m('How long is the walk-in queue?')
+			]
+		},
+		catalog_coach_agent: {
+			label: m('Catalog coach'),
+			blurb: m(
+				'Finds what keeps services unbookable or the listing incomplete. It proposes; you fix.'
+			),
+			icon: 'layers',
+			starters: [
+				m('What should I fix in my listing?'),
+				m('Which services can customers not book?'),
+				m('What is missing in Arabic?')
 			]
 		}
 	};
@@ -176,7 +200,7 @@
 	}
 </script>
 
-<svelte:head><title>{t('AI assistant')} — NOVA</title></svelte:head>
+<svelte:head><title>{t('AI assistant')} — Nuvyra</title></svelte:head>
 
 <PageHeader
 	eyebrow={t('Business')}
@@ -218,7 +242,7 @@
 				<p class="font-semibold text-fg">{t('The AI model is offline')}</p>
 				<p class="mt-1 max-w-2xl text-sm text-fg-secondary">
 					{t(
-						'NOVA could not reach its model server. Start the llm service (vLLM) and wait for its model to load, then try again. Everything else in the dashboard keeps working.'
+						'Nuvyra could not reach its model server. Start the llm service (vLLM) and wait for its model to load, then try again. Everything else in the dashboard keeps working.'
 					)}
 				</p>
 				<Button class="mt-4" variant="outline" size="sm" onclick={load} {loading}>
@@ -310,6 +334,7 @@
 					{tenantId}
 					{businessId}
 					agent={current.name}
+					genui
 					title={label(current)}
 					subtitle={presentation ? t(presentation.blurb) : current.goal}
 					starters={(presentation?.starters ?? []).map((s) => t(s))}

@@ -6,7 +6,7 @@
  * dashboard; customers on the public site. A `next` path — set when a signed-
  * out visitor was sent to sign in from a page that needs it — wins, but only
  * if it is a path on this site: an open redirect (`?next=https://evil.example`
- * or `//evil.example`) would let a phishing link borrow NOVA's sign-in page.
+ * or `//evil.example`) would let a phishing link borrow Nuvyra's sign-in page.
  */
 
 /**

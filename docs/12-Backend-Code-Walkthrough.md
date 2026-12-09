@@ -1,7 +1,7 @@
 ---
 title: Backend Code Walkthrough
 created: 2026-08-15
-project: NOVA
+project: Nuvyra
 type: guide
 status: current
 tags: [fastapi, ddd, onboarding, tutorial]
@@ -617,7 +617,7 @@ Never from the request body — otherwise a caller could simply ask for someone 
 > 3. It stamps the request's log context (ADR-0006).
 >
 > The known gap mentioned next is closed: RLS is enabled and forced on every tenant-owned table
-> (ADR-0003). A customer principal can reach every tenant, because NOVA is a marketplace, so
+> (ADR-0003). A customer principal can reach every tenant, because Nuvyra is a marketplace, so
 > operational routes add `require_staff`. Routes that move money or read what a business earns
 > add a role permission instead, read from this tenant's `memberships` (`RequirePermission`).
 > So does reading the customer book (`view_customers`: owner, manager and receptionist; a
@@ -686,7 +686,7 @@ Add `GET /api/v1/tenants/by-slug/{slug}` returning a tenant by its slug.
            raise TenantNotFoundError(slug)
        return tenant
    ```
-   Two lines here are not optional. `Depends(get_principal)` authenticates the caller: NOVA fails
+   Two lines here are not optional. `Depends(get_principal)` authenticates the caller: Nuvyra fails
    closed (ADR-0006), and `tests/test_route_guards.py` fails the build for a route without it. The
    `can_access_tenant` check is section 9's rule: the path names no tenant, so nothing has
    authorized this one yet, and without the check a stylist at one salon could read another.

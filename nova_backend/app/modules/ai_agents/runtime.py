@@ -268,6 +268,7 @@ class InferenceEngine:
         prefer_reasoning_model: bool = False,
         output_type: type | None = None,
         grounded: bool = False,
+        grounded_terms: bool = False,
         history: Sequence[bytes] = (),
         before_attempt: Callable[[], None] | None = None,
         retry_is_safe: Callable[[], bool] | None = None,
@@ -312,6 +313,7 @@ class InferenceEngine:
             "tools": tools,
             "output_type": output_type,
             "grounded": grounded,
+            "grounded_terms": grounded_terms,
             "history": history,
             "reply_locale": reply_locale,
         }
@@ -377,18 +379,31 @@ class InferenceEngine:
         grounded: bool,
         history: Sequence[bytes],
         reply_locale: str | None = None,
+        grounded_terms: bool = False,
     ) -> InferenceResult:
         """The one place PydanticAI is actually called."""
         from pydantic_ai import Agent, ModelRetry, RunContext
         from pydantic_ai.messages import ModelMessagesTypeAdapter, ToolReturnPart
         from pydantic_ai.usage import UsageLimits
 
+        from app.modules.ai_agents.guardrails import clean_reply as customer_view
         from app.modules.ai_agents.guardrails import (
             find_ungrounded_numbers,
+            find_unknown_terms,
             grounded_values_in_result,
             in_wrong_language,
+            terms_in_result,
+            tidy_suggestions,
         )
         from app.modules.ai_agents.schemas import AgentOutput
+
+        def as_shown(reply: str) -> str:
+            """A reply as the customer will see it, which is what the checks
+            judge. The service strips more after the model (the question echoed
+            as a first line, JSON lines, made-up tags, filler). Live, qwen3-1.7b
+            answered an Arabic question with the question, then an English
+            line: Arabic enough to pass, and English once the echo was gone."""
+            return customer_view(clean_reply(reply), user_message)[0]
 
         message_history: list[Any] = []
         for turn in history:
@@ -399,13 +414,14 @@ class InferenceEngine:
                 # is forgotten without breaking the turns around it.
                 logger.warning("ai_history_turn_unreadable", extra={"agent": agent_name})
 
-        if grounded:
-            # A figure a tool returned earlier in this conversation is still a
-            # figure a tool returned.
+        if grounded or grounded_terms:
+            # A figure or a name a tool returned earlier in this conversation is
+            # still one a tool returned.
             for message in message_history:
                 for part in message.parts:
                     if isinstance(part, ToolReturnPart):
                         deps.artifacts.grounded_values |= grounded_values_in_result(part.content)
+                        deps.artifacts.grounded_terms |= terms_in_result(part.content)
 
         chat_model = self.model_override or self._chat_model(model)
         if not self.thinking and any(f in model.lower() for f in _NO_THINK_FAMILIES):
@@ -452,12 +468,13 @@ class InferenceEngine:
                 """The reply is in the app's language, whatever the customer wrote in.
                 Asked for in the instructions; a small model still answered an
                 English question in English in an Arabic app."""
-                texts = [output] if isinstance(output, str) else [output.reply]
-                if not isinstance(output, str):
-                    texts += output.suggested_actions
                 # Judged as the customer will see it: without echoed field
-                # markup (`<chart_ids>…`), which is Latin in any language.
-                if any(in_wrong_language(clean_reply(text), reply_locale) for text in texts):
+                # markup (`<chart_ids>…`), which is Latin in any language, and
+                # without what the service strips afterwards.
+                texts = [as_shown(output if isinstance(output, str) else output.reply)]
+                if not isinstance(output, str):
+                    texts += [clean_reply(text) for text in output.suggested_actions]
+                if any(in_wrong_language(text, reply_locale) for text in texts):
                     raise retry(
                         "language",
                         f"The app is set to {language}. Write the whole reply again in "
@@ -470,13 +487,36 @@ class InferenceEngine:
             @agent.output_validator
             async def only_grounded_numbers(ctx: RunContext[Any], output: Any) -> Any:
                 """docs/13 section 5.2: every figure in the reply came from a tool."""
-                text = output if isinstance(output, str) else output.reply
+                text = as_shown(output if isinstance(output, str) else output.reply)
                 ungrounded = find_ungrounded_numbers(text, ctx.deps.artifacts.grounded_values)
                 if ungrounded:
                     raise retry(
                         "ungrounded",
                         "These figures did not come from any tool in this conversation: "
                         f"{', '.join(ungrounded)}. Call a tool for them, or leave them out.",
+                    )
+                return output
+
+        if grounded_terms:
+
+            @agent.output_validator
+            async def only_known_terms(ctx: RunContext[Any], output: Any) -> Any:
+                """Nothing offered that the records do not have: a service, a
+                person or a branch the customer named is repeated as the
+                business's only when a record, a tool or the instructions hold
+                it. A nudge, not a gate: after one retry the reply stands, as a
+                customer's own word can be harmless ("for my daughter")."""
+                if ctx.retry > 0:
+                    return output
+                text = as_shown(output if isinstance(output, str) else output.reply)
+                unknown = find_unknown_terms(text, user_message, ctx.deps.artifacts.grounded_terms)
+                if unknown:
+                    raise retry(
+                        "unknown_terms",
+                        "This business's records do not have: "
+                        f"{', '.join(unknown)}. Never say it offers, has or does them. Say it "
+                        "does not offer that (or that you do not have that information), and "
+                        "name what it does offer if that helps.",
                     )
                 return output
 
@@ -503,7 +543,7 @@ class InferenceEngine:
 
         return InferenceResult(
             reply=clean_reply(output.reply),
-            suggested_actions=list(output.suggested_actions),
+            suggested_actions=tidy_suggestions(list(output.suggested_actions)),
             requires_human_handoff=output.requires_human_handoff,
             confidence=output.confidence,
             model_used=model if self.model_override is None else chat_model.model_name,

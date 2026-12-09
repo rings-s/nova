@@ -92,7 +92,7 @@ hand-written error documentation for that one route, not a looser contract test.
   backfills them, and nothing checks that a pin is plausible: an owner can place one anywhere on
   Earth, or beside the wrong building. It is the owner's own listing, so this is accepted, but it
   means the map is as accurate as the owners are.
-- **Detecting the device depends on the browser's location provider, which NOVA cannot fix.** On
+- **Detecting the device depends on the browser's location provider, which Nuvyra cannot fix.** On
   the machine this was built on, Firefox failed instantly because GNOME's Location Services were
   switched off (`org.gnome.system.location enabled`), and headless Chrome and Chromium timed out.
   The picker says which failure it saw and always leaves the map and the coordinates field. An

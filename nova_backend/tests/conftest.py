@@ -11,6 +11,7 @@ Every test runs as `nova_app`, the role the deployed API connects as, so
 row-level security applies exactly as it does in production. See `db_session`.
 """
 
+import asyncio
 import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -189,9 +190,15 @@ async def app(db_session: AsyncSession, principal: Principal) -> AsyncIterator[F
     async def _override_get_principal() -> Principal:
         return principal
 
+    # One at a time: a model may call several tools in one response, which
+    # PydanticAI runs concurrently. In production each opens its own pooled
+    # session; here they share the test's one session, which refuses concurrent
+    # use and is then unusable for the rest of the test.
+    one_at_a_time = asyncio.Lock()
+
     @asynccontextmanager
     async def _savepoint() -> AsyncIterator[AsyncSession]:
-        async with db_session.begin_nested():
+        async with one_at_a_time, db_session.begin_nested():
             yield db_session
 
     application.dependency_overrides[get_db_session] = _override_get_db_session

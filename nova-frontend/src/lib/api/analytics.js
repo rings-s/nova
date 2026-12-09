@@ -127,6 +127,39 @@ import { http, tenantPath } from './client.js';
  */
 
 /**
+ * How long a chart, overview or breakdown answer is reused. One analytics page
+ * asks for about twenty, some twice (a chart panel, and the sparkline under a
+ * KPI), and changing the period back and forth asked for all of them again:
+ * enough to spend the API's analytics rate limit in under a minute. The figures
+ * are a day's at most, so a minute old is current.
+ */
+const REUSE_MS = 60_000;
+/** @type {Map<string, { at: number, answer: Promise<any> }>} */
+const answers = new Map();
+
+/**
+ * `http.get(path, { query })`, shared by identical requests in flight and reused
+ * for `REUSE_MS`. A failure is not kept, so the next ask tries again. Only in
+ * the browser: on the server this module is shared by every visitor.
+ * @template T
+ * @param {string} path @param {Record<string, unknown>} query @returns {Promise<T>}
+ */
+function reusedGet(path, query) {
+	if (typeof window === 'undefined') return http.get(path, { query });
+	const key = `${path}?${JSON.stringify(query)}`;
+	const now = Date.now();
+	const kept = answers.get(key);
+	if (kept && now - kept.at < REUSE_MS) return kept.answer;
+	const answer = http.get(path, { query });
+	answers.set(key, { at: now, answer });
+	answer.catch(() => {
+		if (answers.get(key)?.answer === answer) answers.delete(key);
+	});
+	for (const [old, { at }] of answers) if (now - at >= REUSE_MS) answers.delete(old);
+	return answer;
+}
+
+/**
  * The chart catalog, with the plan feature each needs.
  * @param {string} tenantId @returns {Promise<{ items: ChartCatalogEntry[] }>}
  */
@@ -147,8 +180,12 @@ export function getChart(
 	chartId,
 	{ businessId, dateFrom = null, dateTo = null, granularity = null, locale = 'en' }
 ) {
-	return http.get(tenantPath(tenantId, `/analytics/charts/${chartId}`), {
-		query: { business_id: businessId, date_from: dateFrom, date_to: dateTo, granularity, locale }
+	return reusedGet(tenantPath(tenantId, `/analytics/charts/${chartId}`), {
+		business_id: businessId,
+		date_from: dateFrom,
+		date_to: dateTo,
+		granularity,
+		locale
 	});
 }
 
@@ -159,8 +196,10 @@ export function getChart(
  * @returns {Promise<Overview>}
  */
 export function getOverview(tenantId, businessId, { dateFrom = null, dateTo = null } = {}) {
-	return http.get(tenantPath(tenantId, '/analytics/overview'), {
-		query: { business_id: businessId, date_from: dateFrom, date_to: dateTo }
+	return reusedGet(tenantPath(tenantId, '/analytics/overview'), {
+		business_id: businessId,
+		date_from: dateFrom,
+		date_to: dateTo
 	});
 }
 
@@ -176,8 +215,12 @@ export function getBreakdown(
 	dimension,
 	{ dateFrom = null, dateTo = null, locale = 'en' } = {}
 ) {
-	return http.get(tenantPath(tenantId, '/analytics/breakdown'), {
-		query: { business_id: businessId, dimension, date_from: dateFrom, date_to: dateTo, locale }
+	return reusedGet(tenantPath(tenantId, '/analytics/breakdown'), {
+		business_id: businessId,
+		dimension,
+		date_from: dateFrom,
+		date_to: dateTo,
+		locale
 	});
 }
 

@@ -144,9 +144,9 @@
 	}
 </script>
 
-<svelte:head><title>{humanize(table)} — {t('NOVA administration')}</title></svelte:head>
+<svelte:head><title>{humanize(table)} — {t('Nuvyra administration')}</title></svelte:head>
 
-<PageHeader eyebrow={t('NOVA administration')} title={humanize(table)} subtitle={table}>
+<PageHeader eyebrow={t('Nuvyra administration')} title={humanize(table)} subtitle={table}>
 	{#snippet actions()}
 		{#if rows}
 			<Badge tone="neutral">{t('{count} rows', { count: rows.total })}</Badge>

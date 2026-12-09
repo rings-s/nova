@@ -178,6 +178,12 @@ class NotificationService:
                 template_name=str(record.template),
                 params=dict(record.payload),
                 language=customer.preferred_language,
+                # Delivery is at-least-once: a worker that sent the message and
+                # died before committing SENT comes back with the same attempt
+                # number (the increment rolled back with it), so Telnyx sees the
+                # same key and does not send it twice. A failure that was
+                # recorded moves to the next attempt, and a fresh key.
+                idempotency_key=f"notification-{record.id}-{record.attempts}",
             )
         except Exception as exc:
             # A BSP returning 503 for thirty seconds must not cost the customer

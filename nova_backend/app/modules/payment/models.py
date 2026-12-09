@@ -50,7 +50,7 @@ class PaymentRecord(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
         ),
         # Found the same way: a `payment_paid` webhook names the invoice its
         # payment paid, and that is the only link back to a checkout whose
-        # payment id NOVA has not seen yet.
+        # payment id Nuvyra has not seen yet.
         Index(
             "uq_payments_gateway_invoice_id",
             "gateway_invoice_id",

@@ -6,7 +6,7 @@ step 5 wants one on every dunning attempt), and nothing here imports it.
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from app.core.events import DomainEvent
@@ -127,3 +127,22 @@ class PayoutSettled(DomainEvent):
     payout_date: date
     net_amount: str
     currency: str
+
+
+@dataclass(frozen=True)
+class SubscriptionCheckoutPaid(DomainEvent):
+    """A plan was paid for on Moyasar. Amounts as strings, like every money event.
+
+    `covers_from`/`covers_until` say which months it pays for, so the salon's
+    books can spread an annual plan over the year it covers.
+    """
+
+    tenant_id: UUID
+    checkout_id: UUID
+    business_id: UUID
+    net_amount: str
+    vat_amount: str
+    currency: str
+    covers_from: date
+    covers_until: date
+    paid_at: datetime

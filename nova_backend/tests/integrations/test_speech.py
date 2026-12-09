@@ -64,14 +64,14 @@ async def test_an_arabic_reply_is_asked_for_in_the_saudi_voice_at_phone_quality(
     }
 
 
-async def test_english_is_left_to_unifonic_because_the_saudi_voice_speaks_arabic_only():
+async def test_english_is_left_to_telnyx_because_the_saudi_voice_speaks_arabic_only():
     def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
         raise AssertionError("no request for a language the voice does not speak")
 
     assert await _voice(handler).synthesize("Hello", locale="en") is None
 
 
-async def test_a_failing_or_slow_server_leaves_the_text_for_unifonic():
+async def test_a_failing_or_slow_server_leaves_the_text_for_telnyx():
     def refused(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="model not loaded")
 
@@ -99,7 +99,7 @@ class _DownRedis:
 
 
 async def test_a_store_that_could_not_keep_a_clip_says_so():
-    # Sara then lets Unifonic read the text: a link to it would be a 404, and silence.
+    # Sara then lets Telnyx read the text: a link to it would be a 404, and silence.
     assert await RedisAudioStore(_DownRedis()).put("k", WAV, 60) is False
     assert await RedisAudioStore(None).put("k", WAV, 60) is False
     assert await RedisAudioStore(_DownRedis()).get("k") is None
@@ -121,7 +121,7 @@ def test_only_mono_pcm_at_the_phone_rate_is_phone_audio(audio: bytes, problem: s
     assert (found is None) if problem is None else (found or "").startswith(problem)
 
 
-async def test_audio_a_phone_cannot_play_is_left_to_unifonic():
+async def test_audio_a_phone_cannot_play_is_left_to_telnyx():
     # A server that ignored `sample_rate`, or answered an error with 200.
     for body in (_wav(rate=24000), b'{"error": "busy"}'):
         voice = _voice(lambda request, body=body: httpx.Response(200, content=body))

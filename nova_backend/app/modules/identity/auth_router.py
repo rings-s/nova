@@ -23,14 +23,30 @@ from app.core.throttling import (
     refresh_rate_limit,
     write_rate_limit,
 )
-from app.modules.identity.auth_service import AuthService, InvalidCredentialsError, TokenPair
+from app.modules.identity.auth_service import (
+    AuthService,
+    InvalidCredentialsError,
+    InvalidTotpCodeError,
+    MfaChallenge,
+    TokenPair,
+)
 from app.modules.identity.dependencies import get_auth_service
 from app.modules.identity.schemas import (
     ConfirmPhoneVerificationRequest,
+    DisableTotpRequest,
+    ForgotPasswordRequest,
     LoginRequest,
+    MfaRequiredOut,
+    RecoveryCodesOut,
     RefreshRequest,
     RegisterRequest,
+    ResetPasswordRequest,
     TokenOut,
+    TotpCodeRequest,
+    TotpEnabledOut,
+    TotpLoginRequest,
+    TotpSetupOut,
+    TotpStatusOut,
     UserOut,
 )
 
@@ -99,31 +115,47 @@ async def me(
     service: Annotated[AuthService, Depends(get_auth_service)],
     principal: Annotated[Principal, Depends(get_principal)],
 ) -> UserOut:
-    """The signed-in account: who it is, and whether it is a NOVA administrator."""
+    """The signed-in account: who it is, whether it is a Nuvyra administrator, and
+    whether it has, or must turn on, two-factor sign-in."""
     user = await service.get_account(principal)
     return UserOut(
         id=str(user.id),
         email=user.email,
         full_name=user.full_name,
         is_superuser=user.is_superuser,
+        totp_enabled=user.totp_enabled_at is not None,
+        mfa_required=_mfa_required(principal, is_superuser=user.is_superuser),
     )
 
 
-@router.post("/login", response_model=TokenOut, dependencies=[Depends(login_rate_limit)])
+def _mfa_required(principal: Principal, *, is_superuser: bool) -> bool:
+    settings = get_settings()
+    return settings.mfa_enforce and (
+        is_superuser or bool(principal.roles & set(settings.mfa_required_roles))
+    )
+
+
+@router.post(
+    "/login", response_model=TokenOut | MfaRequiredOut, dependencies=[Depends(login_rate_limit)]
+)
 async def login(
     payload: LoginRequest,
     request: Request,
     response: Response,
     session: Annotated[AsyncSession, Depends(get_db_session)],
     service: Annotated[AuthService, Depends(get_auth_service)],
-) -> TokenOut:
+) -> TokenOut | MfaRequiredOut:
     """Signs in, returning an access token (15 minutes) and a refresh token (30 days).
 
     Send the access token as `Authorization: Bearer <token>`. With `refresh_cookie`,
     the refresh token is set as an httpOnly cookie instead of returned: what a
     browser should ask for. Every refusal answers 401 `invalid_credentials`,
     whether the password was wrong or repeated failures have locked the account
-    for a while."""
+    for a while.
+
+    An account with two-factor sign-in answers `{mfa_required: true, mfa_token}`
+    instead: send that token with a code to `POST /auth/login/totp` within 5
+    minutes."""
     try:
         tokens = await service.login(
             email=payload.email, password=payload.password, client_key=client_ip_key(request)
@@ -135,7 +167,128 @@ async def login(
         await session.commit()
         raise
     await session.commit()
+    if isinstance(tokens, MfaChallenge):
+        return MfaRequiredOut(mfa_token=tokens.mfa_token, expires_in=tokens.expires_in)
     return _token_out(tokens, response, as_cookie=payload.refresh_cookie)
+
+
+@router.post("/login/totp", response_model=TokenOut, dependencies=[Depends(login_rate_limit)])
+async def login_with_totp(
+    payload: TotpLoginRequest,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> TokenOut:
+    """Finishes a two-factor sign-in: the `mfa_token` from `POST /auth/login`, and
+    the authenticator app's 6-digit `code` or one unused `recovery_code`.
+
+    Answers like `/login` (`refresh_cookie` included). A wrong, reused or expired
+    code answers 422 `invalid_totp_code`; five wrong codes in 15 minutes answer
+    429, and wrong codes count towards the account lockout."""
+    try:
+        tokens = await service.login_with_totp(
+            mfa_token=payload.mfa_token, code=payload.code, recovery_code=payload.recovery_code
+        )
+    except InvalidTotpCodeError:
+        # Same reason as `/login`: the failure count must outlive the error.
+        await session.commit()
+        raise
+    await session.commit()
+    return _token_out(tokens, response, as_cookie=payload.refresh_cookie)
+
+
+@router.get("/totp", response_model=TotpStatusOut)
+async def totp_status(
+    service: Annotated[AuthService, Depends(get_auth_service)],
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> TotpStatusOut:
+    """Whether two-factor sign-in is on for the caller, how many recovery codes
+    are left, and whether the account must use it."""
+    user = await service.get_account(principal)
+    return TotpStatusOut(
+        enabled=user.totp_enabled_at is not None,
+        recovery_codes_left=len(user.totp_recovery_hashes or []),
+        required=_mfa_required(principal, is_superuser=user.is_superuser),
+    )
+
+
+@router.post("/totp/setup", response_model=TotpSetupOut, dependencies=[Depends(write_rate_limit)])
+async def setup_totp(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> TotpSetupOut:
+    """Starts turning on two-factor sign-in: a new secret for an authenticator app.
+
+    Show `otpauth_uri` as a QR code (or `secret` to type in), then confirm with
+    `POST /auth/totp/enable`. Nothing changes at sign-in until then; asking again
+    replaces the secret. 409 `totp_already_enabled` when it is already on."""
+    enrolment = await service.begin_totp_enrolment(principal.subject_id)
+    await session.commit()
+    return TotpSetupOut(secret=enrolment.secret, otpauth_uri=enrolment.otpauth_uri)
+
+
+@router.post(
+    "/totp/enable", response_model=TotpEnabledOut, dependencies=[Depends(write_rate_limit)]
+)
+async def enable_totp(
+    payload: TotpCodeRequest,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> TotpEnabledOut:
+    """Turns two-factor sign-in on with a code from the app just set up.
+
+    Returns 10 recovery codes, shown only this once, and a new token pair: every
+    earlier token, on every device, is revoked."""
+    codes, tokens = await service.confirm_totp_enrolment(principal.subject_id, payload.code)
+    await session.commit()
+    return TotpEnabledOut(
+        recovery_codes=codes,
+        tokens=_token_out(tokens, response, as_cookie=payload.refresh_cookie),
+    )
+
+
+@router.post(
+    "/totp/disable",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(write_rate_limit)],
+)
+async def disable_totp(
+    payload: DisableTotpRequest,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> None:
+    """Turns two-factor sign-in off. Needs the password and a code (or a recovery
+    code). An owner or manager is then refused at every business route until it
+    is turned on again."""
+    await service.disable_totp(
+        principal.subject_id,
+        password=payload.password,
+        code=payload.code,
+        recovery_code=payload.recovery_code,
+    )
+    await session.commit()
+
+
+@router.post(
+    "/totp/recovery-codes",
+    response_model=RecoveryCodesOut,
+    dependencies=[Depends(write_rate_limit)],
+)
+async def regenerate_recovery_codes(
+    payload: TotpCodeRequest,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> RecoveryCodesOut:
+    """Replaces every recovery code with 10 new ones, shown only this once. Needs a
+    current code from the app."""
+    codes = await service.regenerate_recovery_codes(principal.subject_id, payload.code)
+    await session.commit()
+    return RecoveryCodesOut(recovery_codes=codes)
 
 
 @router.post("/refresh", response_model=TokenOut, dependencies=[Depends(refresh_rate_limit)])
@@ -234,4 +387,45 @@ async def confirm_phone_verification(
     Once proven, a booking at a salon that already has you on record under that
     number links to that record instead of being refused."""
     await service.confirm_phone_verification(principal.subject_id, payload.token)
+    await session.commit()
+
+
+@router.post(
+    "/password/forgot",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(login_rate_limit)],
+)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> None:
+    """Emails a password reset link, valid once for 30 minutes.
+
+    Always answers 202, whether or not the address has an account, so the form
+    cannot be used to find out who does. At most 3 requests an hour per address.
+    """
+    await service.request_password_reset(email=payload.email, locale=payload.locale)
+    await session.commit()
+
+
+@router.post(
+    "/password/reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(login_rate_limit)],
+)
+async def reset_password(
+    payload: ResetPasswordRequest,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> None:
+    """Sets a new password with the token from the emailed link.
+
+    Signs the account out on every device and emails the owner that the password
+    changed. A used, expired or superseded link answers 422 `invalid_reset_token`.
+    Sign in afterwards with `POST /auth/login`; two-factor sign-in still applies.
+    """
+    await service.reset_password(
+        token=payload.token, new_password=payload.password, locale=payload.locale
+    )
     await session.commit()
