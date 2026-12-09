@@ -1,18 +1,18 @@
 ---
-title: NOVA Vault Index
+title: Nuvyra Vault Index
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: index
 status: index
 tags: [index, nova, map]
 aliases: [Home, Map of Content]
 ---
 
-# NOVA Platform — Map of Content
+# Nuvyra Platform — Map of Content
 
 > [!abstract] System Overview
-> NOVA is an AI-powered, multi-vertical booking and operations platform.
-> This vault documents the architecture, domain model, and infrastructure for the NOVA platform, currently targeting the Beauty/Wellness vertical, built on a **Local-First AI & Infrastructure** model.
+> Nuvyra is an AI-powered, multi-vertical booking and operations platform.
+> This vault documents the architecture, domain model, and infrastructure for the Nuvyra platform, currently targeting the Beauty/Wellness vertical, built on a **Local-First AI & Infrastructure** model.
 
 > [!info] How to read these docs
 > Each doc's frontmatter has a `status`:
@@ -34,12 +34,15 @@ aliases: [Home, Map of Content]
 - [[12-Backend-Code-Walkthrough]] · **current** - 🎓 **Start here if you are new** — FastAPI basics, every file explained, worked example
 - [[02-Backend-FastAPI-DDD-Structure]] · _design_ - Domain-Driven Design folder structure and rules
 - `nova_backend/README.md` - **Live code map**: dependency rules, module anatomy, traced request
-- `docs/decisions/` - ADRs 0001-0019 (monorepo, vertical slices, tenant isolation, bilingual,
+- `docs/decisions/` - ADRs 0001-0026 (monorepo, vertical slices, tenant isolation, bilingual,
   tests, API security baseline, completing the remaining contexts, booking-source attribution,
   billing money decisions, public discovery and marketplace attribution, business agents and
   analytics, maps with Leaflet and OpenStreetMap, business photos replacing Nextcloud media,
   verified reviews and rating ranking, agents that book with QR tickets, staff as customers
-  elsewhere, Sara on Unifonic Voice, llama.cpp and the NOVA TTS service, vLLM for the text model)
+  elsewhere, Sara the phone agent, llama.cpp and the Nuvyra TTS service, vLLM for the text model,
+  a knowledge base on pgvector, a salon's books inside Nuvyra, Tabby and Tamara, multi-service
+  visits, two-factor sign-in, Telnyx for calls and WhatsApp, verticals and bookable resources
+  with clinics kept to booking, proposed)
 - `nova-frontend/README.md` - The SvelteKit app: running it, checks, the API client, stores,
   English/Arabic i18n and design tokens
 
@@ -62,6 +65,8 @@ aliases: [Home, Map of Content]
 ### 4. Commercial Model
 
 - [[11-Pricing-and-Subscriptions]] · _design_ - Plans, marketplace commission, invoicing, and payouts
+- [[16-Accounting]] · **current** - A salon's own books: the ledger, the counter and ZATCA tax invoices,
+  the cash drawer, expenses, the VAT return, provider commission and the statements
 
 ### 5. Standards & Processes
 
