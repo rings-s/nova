@@ -2,7 +2,7 @@
 ticket, only when the customer answers in a later one. Needs Postgres.
 
 The model is a script (`test_turns.Script`), so each test pins exactly what a
-model tries and checks what NOVA lets it do.
+model tries and checks what Nuvyra lets it do.
 """
 
 from datetime import UTC, datetime, timedelta

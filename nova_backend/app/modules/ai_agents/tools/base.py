@@ -27,6 +27,7 @@ from app.modules.ai_agents.guardrails import (
     GuardrailViolation,
     assert_tool_allowed,
     grounded_values_in_result,
+    terms_in_result,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -159,6 +160,27 @@ class PendingCancellation:
     reason: str | None
 
 
+@dataclass(frozen=True)
+class ToolSource:
+    """One read an answer was given: the tool, and the dates its data covers
+    when it covers a period. `business_facts` is the business's records read
+    before a customer agent's turn (`tools/facts.py`)."""
+
+    tool: str
+    date_from: str | None = None
+    date_to: str | None = None
+
+
+#: Calls that act or advise rather than read: never an answer's source.
+NOT_SOURCES: frozenset[str] = WRITE_TOOLS | {
+    "propose_action",
+    "escalate_to_human",
+    "request_cancellation",
+    "verify_caller",
+    "list_charts",
+}
+
+
 class ToolTimeoutError(Exception):
     """A tool ran past `ai_tool_timeout_seconds`. Not a `TimeoutError`, which
     the engine reads as the whole turn running out of time."""
@@ -166,6 +188,16 @@ class ToolTimeoutError(Exception):
     def __init__(self, tool_name: str) -> None:
         super().__init__(f"The tool '{tool_name}' did not finish in time.")
         self.tool_name = tool_name
+
+
+def _period_bound(value: Any) -> str | None:
+    """A result's `date_from`/`date_to`, kept only when it is a calendar date."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
 
 
 def _iso(value: date | datetime | None) -> str | None:
@@ -310,6 +342,18 @@ class ToolkitBase:
                 self.deps.artifacts.committed_writes.append(tool_name)
 
         self.deps.artifacts.grounded_values |= grounded_values_in_result(result)
+        self.deps.artifacts.grounded_terms |= terms_in_result(result)
+        if "error" not in result and tool_name not in NOT_SOURCES:
+            source = ToolSource(
+                tool=tool_name,
+                date_from=_period_bound(result.get("date_from")),
+                date_to=_period_bound(result.get("date_to")),
+            )
+            if source not in self.deps.artifacts.sources:
+                self.deps.artifacts.sources.append(source)
+            # Re-inserted, so the latest read of each tool is also the last.
+            self.deps.artifacts.reads.pop(tool_name, None)
+            self.deps.artifacts.reads[tool_name] = result
         metrics.count(
             "nova_ai_tool_calls_total",
             tool=tool_name,

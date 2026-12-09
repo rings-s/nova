@@ -188,6 +188,7 @@ class AnalystTools(ToolkitBase):
                     metric=metric,
                     metrics_used=artifacts.metrics_used,
                     already_proposed=len(artifacts.proposed_actions),
+                    allowed_kinds=self.spec.proposal_kinds,
                 )
             except GuardrailError as exc:
                 return {"error": exc.code, "message": exc.message}

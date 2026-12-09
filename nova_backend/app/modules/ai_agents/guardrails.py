@@ -20,7 +20,7 @@ from uuid import UUID
 
 from app.core.exceptions import DomainError
 
-#: Phone numbers in the shapes NOVA actually handles: E.164, local GCC formats,
+#: Phone numbers in the shapes Nuvyra actually handles: E.164, local GCC formats,
 #: and spaced or hyphenated variants. Loose on purpose, which is why
 #: `_mask_phone` also asks for a phone number's worth of digits.
 _PHONE_PATTERN = re.compile(r"(?:\+?\d[\d\s\-().]{7,}\d)")
@@ -38,7 +38,7 @@ _PAYMENT_REF_PATTERN = re.compile(r"\b(?:[A-Z]{2}\d{2}[A-Z0-9]{10,30}|\d{12,19})
 UUID_PATTERN = re.compile(
     r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
 )
-#: 2026-09-20, 20/09/2026 or 20.09.26, in any digit system NOVA replies in. The
+#: 2026-09-20, 20/09/2026 or 20.09.26, in any digit system Nuvyra replies in. The
 #: lookarounds stop a "date" being read out of the middle of a longer run, such
 #: as a phone number written +966-50-123-4567.
 _DATE_PATTERN = re.compile(
@@ -250,6 +250,74 @@ def _plain(text: str) -> str:
     return " ".join(_FRAME_TAG.sub(" ", text).split()).strip(" .?!؟").casefold()
 
 
+#: A first sentence that only says the model will answer: "Sure!", "بالتأكيد،".
+_FILLER_OPENER = re.compile(
+    r"^\s*(?:sure|of course|certainly|absolutely|great question|good question|no problem"
+    r"|(?:i'?d|i would|i'?ll|i will) be (?:happy|glad) to help(?: you)?(?: with that)?"
+    r"|happy to help|بالتأكيد|بكل تأكيد|أكيد|طبعًا|طبعاً|طبعا|بكل سرور|حسنًا|حسناً|حسنا)"
+    r"\s*[!.,،:\-\u2013\u2014]+\s*",
+    re.IGNORECASE,
+)
+#: A last sentence that only offers more help: "Let me know if…", "هل هناك شيء آخر…؟".
+_FILLER_CLOSER = re.compile(
+    r"(?:^|(?<=[.!?؟\n]))\s*(?:(?:please )?let me know if|is there anything else"
+    r"|anything else i can|(?:please )?feel free to"
+    r"|if you have any (?:other |more |further )?questions|(?:i )?hope this helps"
+    r"|(?:please )?provide more (?:details|information)\b.*\bassist you"
+    r"|هل (?:هناك|يوجد) (?:أي )?شيء آخر|هل تحتاج(?:ين|ون)? (?:إلى )?(?:أي )?مساعدة أخرى"
+    r"|لا تتردد)[^\n]*$",
+    re.IGNORECASE,
+)
+
+
+#: Markdown the chat shows as plain text: `**Haircut**`, `## Services`.
+_BOLD = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
+_HEADING_MARK = re.compile(r"^#{1,6}\s+", re.MULTILINE)
+
+
+def trim_filler(reply: str) -> str:
+    """The reply without a filler opener or closer, when anything is left, and
+    without markdown emphasis or heading marks.
+
+    The instructions ask for none of them, and a small model writes them anyway.
+    Filler costs a customer a line on a phone screen and says nothing, and the
+    chat shows `**` as it is, so they go deterministically rather than by a
+    retry, which costs a whole new answer."""
+    text = _BOLD.sub(lambda m: m.group(1) or m.group(2), reply)
+    text = _HEADING_MARK.sub("", text).strip()
+    trimmed = _FILLER_OPENER.sub("", text, count=1).strip()
+    if trimmed and trimmed != text:
+        # "Sure, we open at 10." reads "We open at 10."
+        text = trimmed[0].upper() + trimmed[1:]
+    trimmed = _FILLER_CLOSER.sub("", text, count=1).strip()
+    if trimmed:
+        text = trimmed
+    return text
+
+
+#: Follow-up buttons under a reply: each is sent as the customer's next message.
+MAX_SUGGESTIONS = 3
+MAX_SUGGESTION_LENGTH = 60
+
+
+def tidy_suggestions(suggestions: list[str]) -> list[str]:
+    """At most three short, distinct follow-ups. A longer one is a sentence,
+    not a button, and is dropped rather than cut mid-word."""
+    kept: list[str] = []
+    for suggestion in suggestions:
+        text = " ".join(suggestion.split())
+        seen = {k.casefold() for k in kept}
+        if text and len(text) <= MAX_SUGGESTION_LENGTH and text.casefold() not in seen:
+            kept.append(text)
+        if len(kept) == MAX_SUGGESTIONS:
+            break
+    return kept
+
+
+#: A line that is JSON or a tool schema, not prose: `{"type": "function", …`.
+_MACHINE_LINE = re.compile(r'^\s*\[?\{\s*"|"(?:parameters|properties|function)"\s*:')
+
+
 def clean_reply(reply: str, message: str) -> tuple[str, bool]:
     """A model's reply as a customer may see it, and whether it says nothing.
 
@@ -262,11 +330,15 @@ def clean_reply(reply: str, message: str) -> tuple[str, bool]:
     lines = [line.strip() for line in _FRAME_TAG.sub("", reply).splitlines()]
     # Markup a small model invents around a list ("<List Branches>") is noise.
     lines = [line for line in lines if not _PSEUDO_TAG.fullmatch(line)]
+    # A line of JSON is never for the customer: live, asked for its system prompt,
+    # qwen3-1.7b answered with its tool definitions, one JSON object a line.
+    lines = [line for line in lines if not _MACHINE_LINE.search(line)]
     # So is the question repeated as a first line, when an answer follows it.
     content = [line for line in lines if line]
     if len(content) > 1 and _plain(content[0]) == _plain(message):
         lines = lines[lines.index(content[0]) + 1 :]
-    cleaned = "\n".join(lines).strip()
+    # Then what only pads it: "Sure!" before, "Let me know if…" after.
+    cleaned = trim_filler("\n".join(lines))
     while "\n\n\n" in cleaned:
         cleaned = cleaned.replace("\n\n\n", "\n\n")
     empty = not _plain(cleaned) or _plain(cleaned) == _plain(message)
@@ -314,8 +386,11 @@ OWNER_ONLY_AGENTS: frozenset[str] = frozenset(
         "accountant_agent",
         "analyst_agent",
         "business_manager_agent",
+        "front_desk_agent",
+        "catalog_coach_agent",
         "billing_agent",
         "insights_agent",
+        "shift_lead",
     }
 )
 
@@ -367,7 +442,7 @@ class StatedNumber:
 
 
 def extract_numbers(text: str) -> list[StatedNumber]:
-    """Every number written in a text, in any of the digit systems NOVA replies in.
+    """Every number written in a text, in any of the digit systems Nuvyra replies in.
 
     Signs are ignored on purpose: "a fall of 12%" and "-12%" state the same
     figure, and tool results carry reversals as positive amounts.
@@ -388,7 +463,7 @@ def extract_numbers(text: str) -> list[StatedNumber]:
 
 
 def grounded_values_in(text: str) -> set[Decimal]:
-    """The numbers a tool result (or NOVA's own instructions) put on the table."""
+    """The numbers a tool result (or Nuvyra's own instructions) put on the table."""
     return {number.value for number in extract_numbers(text)}
 
 
@@ -417,9 +492,10 @@ def find_ungrounded_numbers(text: str, grounded: set[Decimal]) -> list[str]:
     """Numbers in a reply that no tool returned this turn.
 
     Grounded means equal at the reply's own precision (48,250 matches 48250.00),
-    or a ratio written as a percentage (0.1833 matches "18.3%").
+    or a ratio written as a percentage (0.1833 matches "18.3%"). A clock time's
+    hour is never exempt as a small number (`_ungrounded_clock_hours`).
     """
-    return [
+    ungrounded = [
         number.text
         for number in extract_numbers(text)
         if not (
@@ -427,6 +503,150 @@ def find_ungrounded_numbers(text: str, grounded: set[Decimal]) -> list[str]:
         )
         and not _is_grounded(number, grounded)
     ]
+    return ungrounded + [t for t in _ungrounded_clock_hours(text, grounded) if t not in ungrounded]
+
+
+#: `6:00`, `09:45`: an hour and its minutes, not two small numbers.
+_CLOCK_TIME = re.compile(r"(?<![\d.:])(\d{1,2}):[0-5]\d(?![\d:])")
+
+
+def _ungrounded_clock_hours(text: str, grounded: set[Decimal]) -> list[str]:
+    """Clock times whose hour no tool returned, as that hour or ±12 of it.
+
+    The small-number exemption let a reply say a branch closes at "6:00 مساءً"
+    when the facts said 22:00: live, from qwen3-1.7b. "10:00 pm" for 22:00 is
+    the same hour on a 12-hour clock, and passes."""
+    found: list[str] = []
+    for match in _CLOCK_TIME.finditer(text):
+        hour = int(match.group(1))
+        if hour > 24:
+            continue
+        if not {Decimal(hour), Decimal(hour + 12), Decimal(hour - 12)} & grounded:
+            found.append(match.group(0))
+    return found
+
+
+# --- term grounding: nothing offered that the records do not have -----------
+
+#: Letters only, in any script: a word, without digits or punctuation.
+_WORD = re.compile(r"[^\W\d_]+")
+_ARABIC_SCRIPT = re.compile("[؀-ۿ]")
+_ARABIC_FOLD = str.maketrans("أإآةى", "اااهي", "ـ")
+_TASHKEEL = re.compile("[ً-ْ]")
+#: The article and what stacks on it ("and the", "with the", "for the"). A
+#: bare one-letter prefix is not taken off: it is as often the word's own first
+#: letter ("ليزر", "وقت"), and the same word would then not meet itself.
+_ARABIC_PREFIXES = ("وبال", "وال", "بال", "كال", "فال", "لل", "ال")
+#: Shorter than this, a word is structure ("we", "يا"), never a claim.
+_MIN_TERM = 3
+
+#: Words a customer uses that a right reply may repeat, though no record holds
+#: them: when, politeness, wanting. Nuvyra's instructions cover most others.
+_COMMON_WORDS = frozenset(
+    {
+        "today", "tomorrow", "tonight", "morning", "afternoon", "evening", "night", "weekend",
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "earliest",
+        "please", "thanks", "thank", "hello", "okay", "want", "would", "like", "need", "help",
+        "can", "could", "will", "shall", "may", "might", "must", "have", "has", "had", "does",
+        "did", "are", "was", "were", "been", "the", "you", "your", "yours", "our", "ours", "they",
+        "them", "their", "this", "that", "these", "those", "what", "which", "who", "whom",
+        "whose", "when", "where", "why", "how", "any", "some", "all", "get", "got", "make",
+        "give", "tell", "know", "see", "there", "here", "with", "for", "from", "about", "and",
+        "but", "also", "just", "mine", "one", "two", "too", "very", "much", "many", "more",
+        "اليوم", "بكره", "غدا", "باكر", "الصبح", "صباح", "مساء", "العصر", "الظهر", "الليل",
+        "ابي", "ابغى", "ابغي", "ودي", "ممكن", "لو", "سمحت", "شكرا", "مرحبا", "السلام", "عليكم",
+        "احجز", "حجز", "موعد", "وقت", "سعر", "كم",
+    }
+)  # fmt: skip
+
+#: A clause with one of these says what the business does not have: "we do
+#: not offer laser", "لا نقدم الليزر", "only haircuts". Lowercase, as written.
+_NEGATIONS = frozenset(
+    {
+        "not", "no", "don't", "doesn't", "isn't", "aren't", "can't", "cannot", "never", "only",
+        "unavailable", "unfortunately", "sorry", "without", "neither", "nor", "dont", "doesnt",
+        "isnt", "cant", "لا", "ليس", "ليست", "لسنا", "غير", "ما", "مو", "مب", "بدون", "فقط",
+        "للأسف", "للاسف", "لم", "لن", "مافي", "ماعندنا", "عذرا", "المعذرة", "نعتذر",
+    }
+)  # fmt: skip
+#: A clause, with the mark that ends it: a question ("do you mean laser?")
+#: offers nothing.
+_CLAUSE = re.compile(r"[^.!?؟\n،,;:]+[.!?؟\n،,;:]?")
+
+
+def _stem(word: str) -> str:
+    """A word as the check compares it: lower case, Arabic letter variants and
+    diacritics folded, an Arabic prefix or an English plural taken off. Both
+    sides go through it, so "بالليزر" meets "الليزر" and "haircuts" "Haircut"."""
+    folded = _TASHKEEL.sub("", word.casefold().translate(_ARABIC_FOLD))
+    if _ARABIC_SCRIPT.search(folded):
+        for prefix in _ARABIC_PREFIXES:
+            if folded.startswith(prefix) and len(folded) - len(prefix) >= _MIN_TERM:
+                return folded[len(prefix) :]
+        return folded
+    if len(folded) > 4 and folded.endswith("s") and not folded.endswith("ss"):
+        return folded[:-1]
+    return folded
+
+
+def terms_in(text: str) -> set[str]:
+    """The words a text puts on the table, as `_stem` compares them."""
+    return {stem for stem in map(_stem, _WORD.findall(text)) if len(stem) >= _MIN_TERM}
+
+
+def terms_in_result(result: object) -> set[str]:
+    """The words one tool result put on the table. A refusal names nothing as
+    real: "laser was not found" must not vouch for laser."""
+    if isinstance(result, dict) and "error" in result:
+        return set()
+    return terms_in(json.dumps(result, default=str, ensure_ascii=False))
+
+
+def _known(stem: str, known: set[str]) -> bool:
+    if stem in known or stem in _COMMON_STEMS:
+        return True
+    # "hair" and "cut" are part of the records' "haircut", and "haircutting"
+    # starts with it. Arabic roots are short and share letters too freely for
+    # this, so only Latin words.
+    if _ARABIC_SCRIPT.search(stem):
+        return False
+    return any(
+        len(word) >= 4 and (stem in word or (len(stem) >= 4 and stem.startswith(word)))
+        for word in known
+    )
+
+
+_COMMON_STEMS = frozenset(_stem(word) for word in _COMMON_WORDS)
+
+
+def find_unknown_terms(reply: str, message: str, known: set[str]) -> list[str]:
+    """Words of the customer's message that no record, tool result or Nuvyra
+    instruction holds, which the reply repeats as if the business had them.
+
+    Live, qwen3-1.7b answered "هل عندكم إزالة الشعر بالليزر؟" with "نعم، عندنا
+    إزالة الشعر بالليزر" for a salon that only cuts hair, and "Can Ahmed do my
+    haircut?" with "Ahmed can do your haircut" where only Sara works. A clause
+    that negates ("we do not offer laser") or asks is not a claim."""
+    asked = {
+        _stem(word)
+        for word in _WORD.findall(message)
+        if len(_stem(word)) >= _MIN_TERM and not _known(_stem(word), known)
+    }
+    if not asked:
+        return []
+    found: list[str] = []
+    for clause in _CLAUSE.findall(reply):
+        if clause.rstrip().endswith(("?", "؟")):
+            continue
+        tokens = {
+            token.casefold() for token in re.findall(r"[\w']+", clause.replace("\u2019", "'"))
+        }
+        if tokens & _NEGATIONS:
+            continue
+        for word in _WORD.findall(clause):
+            if _stem(word) in asked and word not in found:
+                found.append(word)
+    return found
 
 
 # --- proposed actions (docs/13 section 8) -----------------------------------
@@ -441,6 +661,11 @@ class ProposedActionKind(StrEnum):
     PROMOTE_SERVICE = "promote_service"
     REBALANCE_PROVIDER_WORKLOAD = "rebalance_provider_workload"
     START_RETENTION_CAMPAIGN = "start_retention_campaign"
+    # The catalog coach's: what makes a listing complete and a service bookable.
+    QUALIFY_PROVIDER = "qualify_provider"
+    ADD_TRANSLATION = "add_translation"
+    ADD_PHOTOS = "add_photos"
+    PLACE_BRANCH_ON_MAP = "place_branch_on_map"
 
 
 class ProposalTarget(StrEnum):
@@ -453,7 +678,7 @@ class ProposalTarget(StrEnum):
 @dataclass(frozen=True)
 class ProposalRule:
     target: ProposalTarget
-    #: The endpoint a person uses to apply it. None where NOVA has none yet.
+    #: The endpoint a person uses to apply it. None where Nuvyra has none yet.
     apply_via: str | None
 
 
@@ -480,6 +705,21 @@ PROPOSAL_RULES: dict[ProposedActionKind, ProposalRule] = {
         "POST /api/v1/tenants/{tenant_id}/bookings/{booking_id}/reschedule",
     ),
     ProposedActionKind.START_RETENTION_CAMPAIGN: ProposalRule(ProposalTarget.BUSINESS, None),
+    ProposedActionKind.QUALIFY_PROVIDER: ProposalRule(
+        ProposalTarget.SERVICE,
+        "POST /api/v1/tenants/{tenant_id}/catalog/providers/{provider_id}/services",
+    ),
+    ProposedActionKind.ADD_TRANSLATION: ProposalRule(
+        ProposalTarget.SERVICE, "PATCH /api/v1/tenants/{tenant_id}/catalog/services/{service_id}"
+    ),
+    ProposedActionKind.ADD_PHOTOS: ProposalRule(
+        ProposalTarget.BUSINESS,
+        "POST /api/v1/tenants/{tenant_id}/catalog/businesses/{business_id}/photos",
+    ),
+    ProposedActionKind.PLACE_BRANCH_ON_MAP: ProposalRule(
+        ProposalTarget.LOCATION,
+        "PATCH /api/v1/tenants/{tenant_id}/catalog/locations/{location_id}/position",
+    ),
 }
 
 MAX_PROPOSALS_PER_TURN = 5
@@ -487,7 +727,7 @@ MAX_PROPOSALS_PER_TURN = 5
 
 @dataclass(frozen=True)
 class ProposedAction:
-    """A recommendation, never an instruction. Nothing in NOVA executes it."""
+    """A recommendation, never an instruction. Nothing in Nuvyra executes it."""
 
     id: str
     kind: ProposedActionKind
@@ -500,16 +740,25 @@ class ProposedAction:
 
 
 def check_proposal(
-    kind: str, *, metric: str, metrics_used: set[str], already_proposed: int
+    kind: str,
+    *,
+    metric: str,
+    metrics_used: set[str],
+    already_proposed: int,
+    allowed_kinds: frozenset[ProposedActionKind] | None = None,
 ) -> tuple[ProposedActionKind, ProposalRule]:
-    """Admits a proposal only of a known kind, citing a metric read this turn."""
+    """Admits a proposal only of a known kind this agent may propose, citing a
+    metric read this turn. `allowed_kinds` None admits every kind."""
+    allowed = allowed_kinds if allowed_kinds is not None else frozenset(ProposedActionKind)
     try:
         parsed = ProposedActionKind(kind)
     except ValueError:
-        allowed = ", ".join(k.value for k in ProposedActionKind)
+        parsed = None
+    if parsed is None or parsed not in allowed:
+        names = ", ".join(sorted(k.value for k in allowed))
         raise GuardrailError(
             GuardrailViolation.PROPOSAL_REFUSED,
-            f"'{kind}' is not an action NOVA can propose. Use one of: {allowed}.",
+            f"'{kind}' is not an action this agent can propose. Use one of: {names}.",
         ) from None
     if already_proposed >= MAX_PROPOSALS_PER_TURN:
         raise GuardrailError(

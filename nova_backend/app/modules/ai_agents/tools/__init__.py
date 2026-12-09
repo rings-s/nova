@@ -34,10 +34,14 @@ from app.modules.ai_agents.tools.base import (
     HeldSlot,
     PendingCancellation,
     QueuePlace,
+    ToolSource,
     decode_offers,
     encode_offers,
 )
+from app.modules.ai_agents.tools.catalog_coach import CatalogCoachTools
 from app.modules.ai_agents.tools.customer_service import CustomerServiceTools
+from app.modules.ai_agents.tools.front_desk import FrontDeskTools
+from app.modules.ai_agents.tools.knowledge import KnowledgeTools
 from app.modules.ai_agents.tools.marketplace import MarketplaceTools
 from app.modules.ai_agents.tools.receptionist import ReceptionistTools
 
@@ -48,6 +52,9 @@ class AgentToolkit(
     CustomerServiceTools,
     AccountantTools,
     AnalystTools,
+    FrontDeskTools,
+    CatalogCoachTools,
+    KnowledgeTools,
 ):
     """Every tool, one file per agent. `for_agent` hands the model only the ones
     its `AgentSpec.tools` lists."""
@@ -59,6 +66,7 @@ __all__ = [
     "HeldSlot",
     "PendingCancellation",
     "QueuePlace",
+    "ToolSource",
     "decode_offers",
     "encode_offers",
 ]

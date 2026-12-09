@@ -9,14 +9,20 @@ endpoint is a way to occupy the GPU indefinitely.
 Neither route opens a request transaction. `get_authorized_tenant` authorizes
 the path's tenant without one, and a turn's database work happens in the short
 units of work `dependencies.TenantServiceScope` opens for it.
+
+A turn is cancelled when its client goes away (`core/disconnect.py`). A reload
+or a new conversation would otherwise leave the old turn running, holding the
+caller's one inference slot, and refuse every message `ai_busy` until it ended.
+What a tool already committed stays committed, as it does after a handoff.
 """
 
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.core.deps import get_authorized_tenant
+from app.core.disconnect import CLIENT_CLOSED_REQUEST, ClientDisconnected, unless_disconnected
 from app.core.security import Principal, get_customer_principal, get_principal
 from app.core.throttling import write_rate_limit
 from app.modules.ai_agents.agents import AGENT_ALIASES, AGENTS
@@ -36,9 +42,13 @@ from app.modules.ai_agents.schemas import (
     ForgottenConversationsOut,
     MarketplaceAssistantOut,
     MarketplaceChatRequest,
+    PanelOut,
+    PanelRowOut,
+    PanelStatOut,
     PendingCancellationOut,
     ProposedActionOut,
     QueuePlaceOut,
+    SourceOut,
 )
 from app.modules.ai_agents.service import AiChatService, ChatTurn, ConversationMemoryService
 from app.modules.analytics.schemas import ChartOut
@@ -89,6 +99,10 @@ def _response(session_id: str, turn: ChatTurn) -> AiChatResponse:
         degraded=result.degraded,
         confidence=result.confidence,
         metrics_used=turn.metrics_used,
+        sources=[
+            SourceOut(tool=source.tool, date_from=source.date_from, date_to=source.date_to)
+            for source in turn.sources
+        ],
         charts=[
             ChartOut(
                 chart_id=report.spec.chart_id,
@@ -119,6 +133,28 @@ def _response(session_id: str, turn: ChatTurn) -> AiChatResponse:
                 apply_via=action.apply_via,
             )
             for action in turn.proposed_actions
+        ],
+        panels=[
+            PanelOut(
+                kind=panel.kind,
+                title=panel.title,
+                subject=panel.subject,
+                date_from=panel.date_from,
+                date_to=panel.date_to,
+                currency=panel.currency,
+                stats=[
+                    PanelStatOut(key=stat.key, value=stat.value, unit=stat.unit)
+                    for stat in panel.stats
+                ],
+                rows=[
+                    PanelRowOut(
+                        title=row.title, detail=row.detail, meta=row.meta, status=row.status
+                    )
+                    for row in panel.rows
+                ],
+                total=panel.total,
+            )
+            for panel in turn.panels
         ],
         tickets=[
             BookingTicketOut(
@@ -151,9 +187,10 @@ async def chat(
         str,
         Query(description="Which agent to route to. The docs/10 names are accepted as aliases."),
     ] = "concierge_agent",
+    request: Request,
     service: Annotated[AiChatService, Depends(get_ai_chat_service)],
     principal: Annotated[Principal, Depends(get_principal)],
-) -> AiChatResponse:
+) -> AiChatResponse | Response:
     """One turn of conversation (docs/13 section 3.4).
 
     The customer is resolved from the authenticated principal exactly as in
@@ -168,7 +205,7 @@ async def chat(
     """
     customer_reference_id = resolve_booking_customer(payload.customer_id, principal)
 
-    turn = await service.chat(
+    turn = service.chat(
         message=payload.message,
         session_id=payload.session_id,
         principal=principal,
@@ -181,8 +218,10 @@ async def chat(
         referral_token=payload.referral_token,
         confirmed_hold_token=payload.confirm_hold_token,
     )
-
-    return _response(payload.session_id, turn)
+    try:
+        return _response(payload.session_id, await unless_disconnected(request, turn))
+    except ClientDisconnected:
+        return Response(status_code=CLIENT_CLOSED_REQUEST)
 
 
 @router.get(
@@ -234,9 +273,10 @@ marketplace_router = APIRouter(prefix="/discovery/ai", tags=["ai"])
 )
 async def marketplace_chat(
     payload: MarketplaceChatRequest,
+    request: Request,
     service: Annotated[AiChatService, Depends(get_marketplace_chat_service)],
     principal: Annotated[Principal, Depends(get_customer_principal)],
-) -> AiChatResponse:
+) -> AiChatResponse | Response:
     """One turn with `marketplace_agent`: search any listed business, hold a time
     there, and book it once the customer confirms it (`confirm_hold_token`),
     returning the QR ticket.
@@ -244,7 +284,7 @@ async def marketplace_chat(
     Each booking goes to the tenant of the listing the customer chose, resolved
     by the server from the listing, and is attributed to the marketplace.
     """
-    turn = await service.chat(
+    turn = service.chat(
         message=payload.message,
         session_id=payload.session_id,
         principal=principal,
@@ -255,7 +295,10 @@ async def marketplace_chat(
         agent_name="marketplace_agent",
         confirmed_hold_token=payload.confirm_hold_token,
     )
-    return _response(payload.session_id, turn)
+    try:
+        return _response(payload.session_id, await unless_disconnected(request, turn))
+    except ClientDisconnected:
+        return Response(status_code=CLIENT_CLOSED_REQUEST)
 
 
 @marketplace_router.get("/status", response_model=MarketplaceAssistantOut)
