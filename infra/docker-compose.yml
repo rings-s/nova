@@ -74,7 +74,8 @@ x-backend: &backend
 
 services:
   postgres:
-    image: postgres:16
+    # Postgres 18 with pgvector, for the knowledge base (ADR-0020).
+    image: pgvector/pgvector:pg18
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-nova}
@@ -89,7 +90,12 @@ services:
       # published port at all.
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Postgres 18's images keep the cluster in a versioned directory under
+      # /var/lib/postgresql (18/docker), so the volume mounts there, not at
+      # .../data, and the next major upgrade can sit beside it. A volume of its
+      # own: 18 cannot open the 16 cluster in `postgres_data`, which is kept,
+      # unused, until its data has been restored here (pg_dump, then pg_restore).
+      - postgres18_data:/var/lib/postgresql
       # Creates the `nova_test` database and the `nova_app` login on first
       # initialisation. Each file says what to do about an existing volume.
       - ./postgres/initdb:/docker-entrypoint-initdb.d:ro,z
@@ -203,6 +209,9 @@ services:
       # The browser, not this container, makes these requests — so this has
       # to be an origin the host can reach, never a compose service name.
       PUBLIC_API_BASE_URL: http://localhost:${BACKEND_PORT:-8000}
+      # Apple Pay's domain file, from the Moyasar dashboard (served at
+      # /.well-known/apple-developer-merchantid-domain-association).
+      APPLE_PAY_DOMAIN_ASSOCIATION: ${APPLE_PAY_DOMAIN_ASSOCIATION:-}
     ports:
       # Loopback only; see `postgres`.
       - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
@@ -246,7 +255,7 @@ services:
   # infra/backup/README.md covers the schedule, restoring, and copying dumps off
   # this machine, which a dump on the same disk as the database does not replace.
   backup:
-    image: postgres:16
+    image: pgvector/pgvector:pg18
     profiles: ["backup"]
     restart: unless-stopped
     environment:
@@ -330,6 +339,53 @@ services:
       retries: 5
       start_period: 900s
 
+  # The embedding model behind the knowledge base (ADR-0020): vLLM again, the
+  # same image as `llm`, serving /v1/embeddings. Numbers never come from it:
+  # it finds free text (FAQ, descriptions, review comments) that SQL rows do not
+  # hold. Small on purpose: multilingual-e5-small reads Arabic and English in
+  # 118M parameters, 384 dimensions (the `knowledge_chunks.embedding` column).
+  # Changing EMBED_MODEL to one of another size needs a migration.
+  embed:
+    image: ${LLM_IMAGE:-public.ecr.aws/q9t5s3a7/vllm-cpu-release-repo:v0.10.2}
+    restart: unless-stopped
+    entrypoint: ["vllm", "serve"]
+    environment:
+      HF_HOME: /models
+      # Embeddings keep no long KV cache; one GiB leaves RAM for `llm`.
+      VLLM_CPU_KVCACHE_SPACE: ${EMBED_CPU_KVCACHE_GIB:-1}
+    command:
+      - ${EMBED_MODEL:-intfloat/multilingual-e5-small}
+      - --task
+      - embed
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --served-model-name
+      - ${EMBED_ALIAS:-multilingual-e5-small}
+      - --max-model-len
+      - "512"
+      # The CPU build downcasts to float16 by default, and oneDNN then cannot
+      # build this model's matmuls ("could not create a primitive descriptor").
+      # At 118M parameters, float32 costs under half a GiB.
+      - --dtype
+      - float32
+    shm_size: 1gb
+    volumes:
+      - llm_models:/models
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 600s
+
   # Sara's voice (ADR-0017, ADR-0018): the Saudi Qwen3-TTS fine-tune behind the
   # `/audio/speech` the backend calls. llama.cpp cannot serve it, so it is its
   # own small server, infra/tts. Off by default:
@@ -376,7 +432,10 @@ services:
         condition: service_healthy
 
 volumes:
+  # Postgres 16's cluster, before the move to 18. Unused; delete it once its
+  # data is restored into postgres18_data: `docker volume rm nova_postgres_data`.
   postgres_data:
+  postgres18_data:
   redis_data:
   frontend_node_modules:
   backup_data:

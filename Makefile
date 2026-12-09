@@ -4,7 +4,7 @@ BACKEND = cd nova_backend && uv run
 # one-off `tools` container. `backend` and `worker` never hold those credentials.
 TOOLS = $(COMPOSE) run --rm tools
 
-.PHONY: help dev down logs tunnel migrate migrate-check host-env ai-eval revision db-app-role backup restore-check superuser test test-local lint fmt typecheck check worker image
+.PHONY: help dev down logs tunnel migrate migrate-check host-env ai-eval revision db-app-role backup restore-check superuser mfa-reset test test-local lint fmt typecheck check worker image
 
 help:
 	@echo "Docker (full stack):"
@@ -20,8 +20,10 @@ help:
 	@echo "  make db-app-role  give nova_app its login on a volume older than that role"
 	@echo "  make backup     dump the database now into the backup volume"
 	@echo "  make restore-check  restore the newest dump into a scratch database and look at it"
-	@echo "  make superuser email=you@example.com  make an account a NOVA administrator"
+	@echo "  make superuser email=you@example.com  make an account a Nuvyra administrator"
 	@echo "                  (add revoke=1 to take it away); it edits service categories"
+	@echo "  make mfa-reset email=you@example.com  turn off an account's two-factor sign-in"
+	@echo "                  (a lost phone); signs it out everywhere"
 	@echo "  make test       run the suite in a one-off tools container"
 	@echo "  make image      build the production image (the runtime target)"
 	@echo ""
@@ -112,6 +114,15 @@ restore-check:
 superuser:
 	@test -n "$(email)" || { echo 'usage: make superuser email=you@example.com [revoke=1]'; exit 1; }
 	@echo "UPDATE users SET is_superuser = $(if $(revoke),false,true) WHERE lower(email) = lower(:'email') RETURNING email, is_superuser;" \
+	  | $(COMPOSE) exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -v email="$$1"' sh '$(email)'
+
+# Support's way out when an owner loses the phone with their authenticator and
+# their recovery codes (ADR-0024). Clears two-factor sign-in and bumps
+# token_version, so every session ends; the owner signs in with the password
+# and is asked to enrol again. Same psql-variable pattern as `superuser`.
+mfa-reset:
+	@test -n "$(email)" || { echo 'usage: make mfa-reset email=you@example.com'; exit 1; }
+	@echo "UPDATE users SET totp_nonce = NULL, totp_enabled_at = NULL, totp_last_step = NULL, totp_recovery_hashes = '{}', token_version = token_version + 1 WHERE lower(email) = lower(:'email') RETURNING email;" \
 	  | $(COMPOSE) exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -v email="$$1"' sh '$(email)'
 
 worker:
