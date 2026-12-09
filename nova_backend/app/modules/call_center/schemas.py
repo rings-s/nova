@@ -10,7 +10,7 @@ from app.core.schemas import ApiSchema
 
 class CreatePhoneLineRequest(ApiSchema):
     business_id: UUID
-    #: The Unifonic number, E.164: `+9668XXXXXXXX`.
+    #: The Telnyx number, E.164: `+9668XXXXXXXX`.
     number_e164: str = Field(max_length=20)
     #: The language Sara greets in; she follows the caller after that.
     locale: str = Field(default="ar", max_length=8)
@@ -28,8 +28,9 @@ class PhoneLineOut(ApiSchema):
 
 class PhoneLineSetupOut(ApiSchema):
     line: PhoneLineOut
-    #: Paste into the number's inbound application in the Unifonic console. It is
-    #: the line's credential: rotate it if it leaks.
+    #: Set as the webhook URL of the Call Control Application the number is
+    #: assigned to, in Telnyx's Mission Control. It is the line's credential, on
+    #: top of Telnyx's signature: rotate it if it leaks.
     answer_url: str
 
 

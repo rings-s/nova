@@ -24,9 +24,9 @@ from app.modules.notification.service import NotificationService, NotificationSw
 def get_whatsapp_client() -> WhatsAppClient:
     settings = get_settings()
     return build_whatsapp_client(
-        api_key=settings.whatsapp_bsp_api_key,
-        phone_number_id=settings.whatsapp_phone_number_id,
-        base_url=settings.whatsapp_bsp_base_url,
+        api_key=settings.telnyx_api_key,
+        from_number=settings.telnyx_whatsapp_number,
+        messaging_profile_id=settings.telnyx_messaging_profile_id,
     )
 
 

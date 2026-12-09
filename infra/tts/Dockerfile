@@ -1,4 +1,4 @@
-# NOVA TTS: Sara's Saudi voice (server.py, ADR-0018).
+# Nuvyra TTS: Sara's Saudi voice (server.py, ADR-0018).
 #
 #   GPU (production): the default TORCH_INDEX, CUDA 12.8 wheels; run with
 #                     infra/docker-compose.gpu.yml, which reserves the GPU.

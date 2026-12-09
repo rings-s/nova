@@ -1,4 +1,4 @@
-"""NOVA's speech server: Sara's Saudi voice behind an OpenAI-style `/audio/speech`.
+"""Nuvyra's speech server: Sara's Saudi voice behind an OpenAI-style `/audio/speech`.
 
 The backend's `OpenAISpeechSynthesizer` (nova_backend/app/integrations/voice/
 speech.py) posts here. llama.cpp, which served the text model until vLLM
@@ -13,7 +13,7 @@ clip is resampled here to the request's `sample_rate` and written as 16-bit PCM.
 
 One clip is generated at a time (`_generate_lock`): a GPU shared between calls
 only makes each caller wait longer, and the backend's own timeout already sends
-a slow reply to Unifonic's voice instead.
+a slow reply to Telnyx's voice instead.
 
 Configuration, all optional:
     TTS_MODEL        Hugging Face id or local path (vadimbelsky/qwen3-TTS-KSA)
@@ -76,7 +76,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="NOVA TTS", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="Nuvyra TTS", lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
 class SpeechRequest(BaseModel):
@@ -125,7 +125,7 @@ def _synthesize(body: SpeechRequest) -> bytes:
 @app.post("/v1/audio/speech")
 async def speech(body: SpeechRequest, authorization: str | None = Header(default=None)):
     """The clip, as `audio/wav`. A refusal is a 4xx with the reason, which the
-    backend logs before Unifonic's own voice reads the text instead."""
+    backend logs before Telnyx's own voice reads the text instead."""
     _authorize(authorization)
     if body.response_format != "wav":
         raise HTTPException(status_code=400, detail="only response_format=wav is served")

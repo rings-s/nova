@@ -1,9 +1,11 @@
-"""call_center · APPLICATION layer — Sara on the phone (ADR-0017).
+"""call_center · APPLICATION layer — Sara on the phone (ADR-0017, ADR-0025).
 
-A call is a loop of webhook turns (`integrations/voice/unifonic.py`): Unifonic
-asks what to say, Sara answers, Unifonic sends back what the caller said or
-pressed. This service runs one turn in three steps, so no database connection
-is held while the model thinks:
+Telnyx carries the call (`integrations/voice/telnyx.py`) and sends its events:
+the call rang, was answered, the caller said something (a transcript) or
+pressed keys, the line went dead. The router turns each into a command (say
+this, listen for that, hang up). This service decides what Sara says, and runs
+one caller turn in three steps, so no database connection is held while the
+model thinks:
 
     begin_answer    the call row, locked: repeat delivery, turn cap, keypad.
                     A key never reaches the model.
@@ -14,7 +16,8 @@ is held while the model thinks:
                     and the words to say, with what to press.
 
 The router commits between them. A turn is answered even when the model is
-not: a timeout asks the caller to say it again.
+not: a timeout asks the caller to say it again. While one turn is with the
+model, more speech is not a second turn (`Call.is_thinking`).
 
 Whenever Sara tells a caller someone from the business will call them, a
 follow-up opens in the business's inbox (`support`) in the same transaction,
@@ -26,10 +29,11 @@ record to book for, and nothing more until the caller types the code Sara
 sends to that customer's WhatsApp (`Call.check_code`). A reminder call rang
 the number on file, so it starts verified.
 
-Every link Unifonic is given is a credential, because Unifonic calls it with no
-Authorization header: a line's URL is signed with the line's `token_version`,
-and each turn's URL is a purpose token naming the call, with the tenant in the
-path. A forged or expired one answers 404 (`CallNotFoundError`).
+Every URL Telnyx is given is a credential, on top of the Ed25519 signature
+on each event: a line's URL is signed with the line's `token_version`, and a
+call's events URL is a purpose token naming the call, with the tenant in the
+path. The signature proves Telnyx sent it; the URL proves which tenant and
+call it is for. A forged or expired one answers 404 (`CallNotFoundError`).
 """
 
 import hashlib
@@ -39,7 +43,7 @@ import re
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,7 +63,7 @@ from app.core.spoken import speakable
 from app.core.validators import validate_gcc_phone
 from app.integrations.base import IntegrationNotConfiguredError
 from app.integrations.voice.speech import AudioStore, SpeechSynthesizer, audio_key
-from app.integrations.voice.unifonic import VoiceGateway, VoiceGatewayError, VoiceReply
+from app.integrations.voice.telnyx import CallEvent, VoiceGateway, VoiceGatewayError, VoiceReply
 from app.integrations.whatsapp.client import WhatsAppClient
 from app.modules.ai_agents.service import AiChatService, ChatTurn
 from app.modules.billing.service import BillingService
@@ -113,7 +117,8 @@ _AUDIO_KEY = re.compile(r"^[0-9a-f]{64}$")
 #: Less time than this left in a turn, and Sara's voice is not even asked:
 #: a clip that misses the deadline is a wait for nothing.
 MIN_SPEECH_SECONDS = 0.5
-#: The WhatsApp template carrying the caller's code. To be approved with the BSP.
+#: The WhatsApp template carrying the caller's code. To be approved by Meta,
+#: through Telnyx, with the code as its only body variable.
 CODE_TEMPLATE = "call_verification_code"
 #: Codes sent to one number. Caller ID can be forged, and each fresh code
 #: brings fresh guesses (`MAX_CODE_ATTEMPTS`): without a cap, a caller using
@@ -221,13 +226,22 @@ def _say(key: str, locale: str, **values: str) -> str:
     return texts.get(locale, texts["en"]).format(**values)
 
 
+def command_id(call_id: UUID, event_id: str | None, action: str) -> str:
+    """The `command_id` of the command one event led to.
+
+    Derived, not random: Telnyx ignores a command whose id it has seen on the
+    call, so an event delivered twice cannot make Sara say a thing twice.
+    """
+    return str(uuid5(NAMESPACE_URL, f"nuvyra:voice:{call_id}:{event_id}:{action}"))
+
+
 class SaraVoice:
     """Sara's own voice (`integrations/voice/speech.py`): each reply as a clip
-    Unifonic plays from a URL we host, generated once per voice and wording.
+    Telnyx plays from a URL we host, generated once per voice and wording.
 
     Never in the way: no synthesiser, a failure, a timeout, a language the
     voice does not speak, or a clip that could not be stored leaves the reply
-    as text, which Unifonic reads.
+    as text, which Telnyx's own voice reads.
     """
 
     def __init__(
@@ -246,7 +260,7 @@ class SaraVoice:
         self, reply: VoiceReply, *, base_url: str, deadline: float | None = None
     ) -> VoiceReply:
         """`deadline` (`time.monotonic()`) is when the caller's turn runs out:
-        speech that cannot be made before it is left to Unifonic's voice."""
+        speech that cannot be made before it is left to Telnyx's voice."""
         if self.synthesizer is None:
             return reply
         key = audio_key(reply.say, voice=self.synthesizer.identity, secret=self._key)
@@ -274,7 +288,7 @@ class SaraVoice:
 @dataclass(frozen=True)
 class LineSetup:
     line: PhoneLineRecord
-    #: The URL to paste into the number's inbound application in Unifonic.
+    #: The webhook URL of the Call Control Application the number rings.
     answer_url: str
 
 
@@ -285,20 +299,31 @@ class ReminderPlan:
     call_id: UUID
     to: str
     caller_id: str
-    reply: VoiceReply
+    #: Where the call's events go. Sara speaks once `call.answered` arrives.
+    events_url: str
 
 
 @dataclass(frozen=True)
 class DialOutcome:
-    """Whether a reminder may have rung, and Unifonic's id for it when known."""
+    """Whether a reminder may have rung, and Telnyx's `call_control_id` when known."""
 
     placed: bool
     gateway_call_id: str | None = None
 
 
 @dataclass(frozen=True)
+class InboundCall:
+    """A call `answer` saved, for the router to pick up with its events URL."""
+
+    call_id: UUID
+    events_url: str
+
+
+@dataclass(frozen=True)
 class AnswerPlan:
-    """What `begin_answer` decided. `reply` set: say it, no model. Otherwise converse."""
+    """What `begin_answer` decided. `reply` set: say it, no model. `silent`:
+    nothing to say (a repeat, noise, or speech while Sara is thinking).
+    Otherwise converse."""
 
     call_id: UUID
     key: str
@@ -310,6 +335,7 @@ class AnswerPlan:
     business_id: UUID | None = None
     agent_name: str = DEFAULT_AGENT
     verified: bool = False
+    silent: bool = False
 
 
 class CallCenterService:
@@ -346,11 +372,11 @@ class CallCenterService:
         self.whatsapp = whatsapp
         self.secret_key = secret_key
         self.max_turns = max_turns
-        #: Speech Unifonic recognised with less confidence is asked for again.
+        #: Speech Telnyx transcribed with less confidence is asked for again.
         self.min_speech_confidence = min_speech_confidence
         #: Sara's turns. None where nothing converses (the worker's reminders).
         self.chat = chat
-        #: Her own voice. None: Unifonic's text-to-speech reads every reply.
+        #: Her own voice. None: Telnyx's text-to-speech reads every reply.
         self.voice = voice
         #: Counts the codes sent to each number (`CODE_POLICIES`).
         self.limiter = limiter or get_rate_limiter()
@@ -360,7 +386,7 @@ class CallCenterService:
     ) -> VoiceReply:
         """The reply as it is read aloud (`speakable`), in Sara's voice when one
         is configured, made before `deadline` or not at all. Every reply passes
-        here, so Unifonic's voice reads the same words hers would. Holds no
+        here, so Telnyx's voice reads the same words hers would. Holds no
         session: the router calls it after committing, so no transaction waits."""
         reply = replace(reply, say=speakable(reply.say, locale=reply.locale))
         if self.voice is None:
@@ -382,7 +408,8 @@ class CallCenterService:
         token = self.line_token(line)
         return f"{base_url.rstrip('/')}/api/v1/webhooks/voice/{self.tenant_id}/lines/{token}"
 
-    def _listen_url(self, call_id: UUID, base_url: str) -> str:
+    def events_url(self, call_id: UUID, base_url: str) -> str:
+        """Where Telnyx sends a call's events once it is answered or dialled."""
         token = issue_purpose_token(
             subject_id=call_id,
             purpose=CALL_PURPOSE,
@@ -399,7 +426,13 @@ class CallCenterService:
         except (AuthenticationError, KeyError, ValueError):
             raise CallNotFoundError() from None
 
-    async def _line_for(self, line_token: str) -> PhoneLineRecord:
+    async def require_call(self, call_id: UUID) -> None:
+        """404 `call_not_found` unless the call is this tenant's (RLS sees it)."""
+        if await self.calls.get_call(call_id) is None:
+            raise CallNotFoundError()
+
+    async def line_for(self, line_token: str) -> PhoneLineRecord:
+        """The active line a URL names. Forged, rotated or inactive: 404."""
         line_id, _, signature = line_token.partition(".")
         try:
             line = await self.lines.get(UUID(line_id))
@@ -423,7 +456,7 @@ class CallCenterService:
         base_url: str,
         agent_name: str = DEFAULT_AGENT,
     ) -> LineSetup:
-        """A Unifonic number for one business. The number is bought in Unifonic's console."""
+        """A Telnyx number for one business. The number is bought in Mission Control."""
         validate_line(number_e164=number_e164, locale=locale)
         await self.catalog.get_business(business_id)
         if await self.lines.number_in_use(number_e164):
@@ -459,17 +492,20 @@ class CallCenterService:
     # --- an inbound call ----------------------------------------------------
 
     async def answer(
-        self, line_token: str, params: dict[str, str], *, base_url: str, now: datetime
-    ) -> VoiceReply:
-        """The first thing Sara says when the line rings, and the call it starts."""
-        line = await self._line_for(line_token)
-        incoming = self.gateway.parse_incoming(params)
-        if incoming.gateway_call_id is not None:
-            existing = await self.calls.by_gateway_id(incoming.gateway_call_id)
-            if existing is not None and existing.last_reply is not None:
-                # Unifonic asked twice for the same call: the same greeting, and
-                # for a call that already ended (a closed business), no listening.
-                return self._reply(existing, existing.last_reply, line.locale, base_url)
+        self, line_token: str, event: CallEvent, *, base_url: str, now: datetime
+    ) -> InboundCall | None:
+        """The call a ringing line starts, before it is picked up.
+
+        None when this `call.initiated` was already handled (Telnyx delivered
+        it twice) or names no call. Sara's first words are saved now and said
+        on `call.answered` (`on_answered`): a greeting, or, at a business whose
+        plan does not include her, that the business cannot take calls.
+        """
+        line = await self.line_for(line_token)
+        if event.call_control_id is None:
+            return None
+        if await self.calls.by_gateway_id(event.call_control_id) is not None:
+            return None
 
         business = await self.catalog.get_business(line.business_id)
         name = business.name_ar if line.locale == "ar" else business.name_en
@@ -480,24 +516,58 @@ class CallCenterService:
             direction=CallDirection.INBOUND,
             purpose=CallPurpose.CONVERSATION,
             started_at=now,
-            gateway_call_id=incoming.gateway_call_id,
-            caller_e164=incoming.caller,
+            gateway_call_id=event.call_control_id,
+            caller_e164=event.caller,
         )
         try:
             # A locked business, or a plan without Sara: a polite no, not a ring-out.
             await self.billing.require_feature(line.business_id, CALL_CENTER_FEATURE)
         except DomainError:
             call.end(CallOutcome.UNAVAILABLE, now=now)
-            reply = _say("closed", line.locale, business=name)
-            call.remember(None, reply)
+            call.remember(None, _say("closed", line.locale, business=name))
             await self.calls.add_call(call)
-            return VoiceReply(reply, line.locale)
+            return InboundCall(call.id, self.events_url(call.id, base_url))
 
-        call.customer_id = await self._customer_for(incoming.caller)
-        reply = _say("greeting", line.locale, business=name)
-        call.remember(None, reply)
+        call.customer_id = await self._customer_for(event.caller)
+        call.remember(None, _say("greeting", line.locale, business=name))
         await self.calls.add_call(call)
-        return VoiceReply(reply, line.locale, self._listen_url(call.id, base_url))
+        return InboundCall(call.id, self.events_url(call.id, base_url))
+
+    async def on_answered(self, call_id: UUID, event: CallEvent) -> VoiceReply | None:
+        """Sara's first words once the phone is picked up, inbound or a reminder.
+
+        They were saved when the call began (`answer`, `prepare_reminder`).
+        Learns Telnyx's id for a reminder whose dial has not been recorded yet.
+        """
+        call = await self.calls.get_call(call_id, for_update=True)
+        if call is None:
+            raise CallNotFoundError()
+        if call.gateway_call_id is None and event.call_control_id is not None:
+            call.gateway_call_id = event.call_control_id
+            await self.calls.save_call(call)
+        if call.last_reply is None:  # pragma: no cover - both starts save one
+            return None
+        locale = await self._locale(call)
+        return self._reply(call, call.last_reply, locale)
+
+    async def on_hangup(self, call_id: UUID, *, now: datetime) -> None:
+        """The line went dead: the call is over (`Call.hung_up`)."""
+        call = await self.calls.get_call(call_id, for_update=True)
+        if call is None or call.ended:
+            return
+        call.hung_up(now=now)
+        await self.calls.save_call(call)
+
+    async def keys_wanted(self, call_id: UUID) -> int | None:
+        """How many keys to listen for again, or None once the call is over."""
+        call = await self.calls.get_call(call_id)
+        if call is None or call.ended:
+            return None
+        return call.keys_wanted()
+
+    async def _locale(self, call: Call) -> str:
+        line = await self.lines.get(call.line_id)
+        return line.locale if line is not None else "ar"
 
     async def _customer_for(self, caller: str | None) -> UUID | None:
         """The customer record a call books for: found by the caller's number, or
@@ -517,49 +587,56 @@ class CallCenterService:
 
     # --- one turn -----------------------------------------------------------
 
-    async def begin_answer(
-        self, call_id: UUID, payload: dict, raw: bytes, *, base_url: str, now: datetime
-    ) -> AnswerPlan:
+    async def begin_answer(self, call_id: UUID, event: CallEvent, *, now: datetime) -> AnswerPlan:
         """Everything about a turn that needs no model, decided under the call's lock."""
         call = await self.calls.get_call(call_id, for_update=True)
         if call is None:
             raise CallNotFoundError()
         line = await self.lines.get(call.line_id)
         locale = line.locale if line is not None else "ar"
-        key = answer_key(raw)
+        key = answer_key(event.event_id or f"{event.kind}:{event.digits}:{event.text}")
 
         def said(reply: VoiceReply) -> AnswerPlan:
             return AnswerPlan(call_id, key, locale, reply=reply)
 
-        if call.is_repeat(key):
-            return said(self._reply(call, call.last_reply or "", locale, base_url))
-        if call.ended:
-            return said(VoiceReply(_say("goodbye", locale), locale))
+        def silent() -> AnswerPlan:
+            return AnswerPlan(call_id, key, locale, silent=True)
+
+        if call.ended or call.is_repeat(key):
+            return silent()
+        if not event.digits and not event.text:
+            # Telnyx heard a sound and no words: nothing the caller said.
+            return silent()
+        if call.is_thinking(now):
+            # Sara is still answering the caller's last sentence, which this
+            # one most likely finishes. They hear that answer, then go on.
+            metrics.count("nova_voice_speech_while_thinking_total")
+            return silent()
         if not call.begin_turn(now=now, max_turns=self.max_turns):
             # This long without being helped: a person calls them back.
             await self._promise_callback(call, FollowUpReason.CALL_TOO_LONG)
             text = f"{_say('callback', locale)} {_say('goodbye', locale)}"
-            return said(await self._save_reply(call, key, text, locale, base_url))
+            return said(await self._save_reply(call, key, text, locale))
 
-        answer = self.gateway.parse_answer(payload)
-        if answer.digits:
-            action = call.keypad(answer.digits, now=now)
+        if event.digits:
+            action = call.keypad(event.digits, now=now)
             if action is KeypadAction.CONFIRM_HOLD:
+                call.begin_thinking(now)
                 await self.calls.save_call(call)
                 return self._converse(call, key, locale, line, _PRESSED_ONE[locale], confirm=True)
-            text = await self._on_keys(call, action, answer.digits, locale, now)
+            text = await self._on_keys(call, action, event.digits, locale, now)
             if action is KeypadAction.KEEP_APPOINTMENT:
                 call.end(now=now)
-            return said(await self._save_reply(call, key, text, locale, base_url))
-        if not heard_clearly(answer.text, answer.confidence, minimum=self.min_speech_confidence):
-            if answer.text:
-                # Counted, never logged: the words are the caller's.
-                metrics.count("nova_voice_unclear_speech_total")
+            return said(await self._save_reply(call, key, text, locale))
+        if not heard_clearly(event.text, event.confidence, minimum=self.min_speech_confidence):
+            # Counted, never logged: the words are the caller's.
+            metrics.count("nova_voice_unclear_speech_total")
             text = _say("again", locale)
-            return said(await self._save_reply(call, key, text, locale, base_url))
+            return said(await self._save_reply(call, key, text, locale))
         # The calls lock is released when the router commits, before the model runs.
+        call.begin_thinking(now)
         await self.calls.save_call(call)
-        return self._converse(call, key, locale, line, answer.text, confirm=False)
+        return self._converse(call, key, locale, line, event.text, confirm=False)
 
     def _converse(
         self,
@@ -635,19 +712,18 @@ class CallCenterService:
             return _say("cancelled", locale)
         return _say("again", locale)
 
-    async def _save_reply(
-        self, call: Call, key: str, text: str, locale: str, base_url: str
-    ) -> VoiceReply:
+    async def _save_reply(self, call: Call, key: str, text: str, locale: str) -> VoiceReply:
         """Remembers the answer for a retried delivery, saves the call, and says it."""
         call.remember(key, text)
+        call.done_thinking()
         await self.calls.save_call(call)
-        return self._reply(call, text, locale, base_url)
+        return self._reply(call, text, locale)
 
-    def _reply(self, call: Call, text: str, locale: str, base_url: str) -> VoiceReply:
-        """Then listen for the caller, unless the call has ended."""
+    def _reply(self, call: Call, text: str, locale: str) -> VoiceReply:
+        """Then listen for the caller, unless the call has ended: then hang up."""
         if call.ended:
-            return VoiceReply(text, locale)
-        return VoiceReply(text, locale, self._listen_url(call.id, base_url))
+            return VoiceReply(text, locale, listen=False)
+        return VoiceReply(text, locale, keys=call.keys_wanted())
 
     async def converse(self, plan: AnswerPlan) -> ChatTurn:
         """Sara's turn. Holds no session: each tool call opens its own."""
@@ -670,7 +746,7 @@ class CallCenterService:
         )
 
     async def finish_answer(
-        self, plan: AnswerPlan, turn: ChatTurn | None, *, base_url: str, now: datetime
+        self, plan: AnswerPlan, turn: ChatTurn | None, *, now: datetime
     ) -> VoiceReply:
         """Records what Sara's turn did and says it, with what to press next.
 
@@ -682,7 +758,7 @@ class CallCenterService:
             raise CallNotFoundError()
         locale = plan.locale
         if turn is None:
-            return await self._save_reply(call, plan.key, _say("again", locale), locale, base_url)
+            return await self._save_reply(call, plan.key, _say("again", locale), locale)
 
         parts: list[str] = []
         result = turn.result
@@ -722,7 +798,7 @@ class CallCenterService:
             parts.append(_say("callback", locale))
 
         text = " ".join(part for part in parts if part)
-        return await self._save_reply(call, plan.key, text, locale, base_url)
+        return await self._save_reply(call, plan.key, text, locale)
 
     async def _offer_details(self, call: Call, booking_id: UUID, locale: str) -> str:
         """After a booking: its details go to WhatsApp, at once when the customer
@@ -817,7 +893,7 @@ class CallCenterService:
                 language=locale,
             )
         except Exception:
-            # Not configured, or the BSP refused: the caller is told, not left waiting.
+            # Not configured, or Telnyx refused: the caller is told, not left waiting.
             logger.warning("voice_code_not_sent", extra={"call_id": str(call.id)}, exc_info=True)
             await self._promise_callback(call, FollowUpReason.CODE_NOT_SENT)
             return _say("code_unsent", locale)
@@ -840,8 +916,8 @@ class CallCenterService:
         Only with the customer's voice consent (PDPL), from the business's own
         line, during the day where the branch is, within the daily cap, and on a
         plan that includes Sara. The caller commits the call before
-        `dial_reminder`: Unifonic's first POST must find it, and a second sweep
-        must find it whatever the dial does.
+        `dial_reminder`: Telnyx's `call.answered` must find it, and a second
+        sweep must find it whatever the dial does.
         """
         if await self.calls.reminder_for(booking_id) is not None:
             return None
@@ -901,20 +977,20 @@ class CallCenterService:
             call_id=call.id,
             to=customer.phone,
             caller_id=line.number_e164,
-            reply=VoiceReply(text, line.locale, self._listen_url(call.id, base_url)),
+            events_url=self.events_url(call.id, base_url),
         )
 
-    async def dial_reminder(self, plan: ReminderPlan, *, base_url: str) -> DialOutcome:
+    async def dial_reminder(self, plan: ReminderPlan) -> DialOutcome:
         """Rings the customer. Holds no session: the caller committed the call first.
 
-        A dial that may have rung (a timeout after Unifonic had the request)
-        counts as placed, with no call id: ringing twice is worse than not
-        knowing the id. Only a dial that certainly did not ring is not placed.
+        Sara speaks when the customer picks up (`on_answered`). A dial that
+        may have rung (a timeout after Telnyx had the request) counts as
+        placed, with no call id: ringing twice is worse than not knowing the
+        id. Only a dial that certainly did not ring is not placed.
         """
-        first = await self.speak(plan.reply, base_url=base_url)
         try:
             gateway_call_id = await self.gateway.place_call(
-                to=plan.to, caller_id=plan.caller_id, reply=first
+                to=plan.to, caller_id=plan.caller_id, webhook_url=plan.events_url
             )
         except IntegrationNotConfiguredError:
             return DialOutcome(placed=False)
@@ -935,7 +1011,8 @@ class CallCenterService:
             return
         # Locked: the customer may already be pressing a key on this call.
         call = await self.calls.get_call(plan.call_id, for_update=True)
-        if call is None:  # pragma: no cover - committed before the dial
+        if call is None or call.gateway_call_id is not None:
+            # Gone, or `call.answered` got here first and recorded the id.
             return
         call.gateway_call_id = outcome.gateway_call_id
         await self.calls.save_call(call)
@@ -963,11 +1040,13 @@ class CallSweeper:
                 return total
 
     async def end_abandoned(self, *, now: datetime, limit: int = 500) -> int:
-        """Ends calls the caller hung up on, `limit` at a time. Returns how many.
+        """Ends calls whose `call.hangup` never arrived, `limit` at a time.
+        Returns how many.
 
-        Unifonic posts nothing when a caller hangs up, so such a call stayed
-        "in progress" for good. Once `CALL_LINK_TTL` has passed since its last
-        turn, no link it was given still works, and it is over.
+        Telnyx sends `call.hangup`, which ends a call at once (`on_hangup`).
+        One that was lost (a deploy, a refused delivery) left the call "in
+        progress" for good. Once `CALL_LINK_TTL` has passed since its last
+        turn, its events URL no longer works, and it is over.
         """
         total = 0
         while True:
@@ -984,7 +1063,9 @@ __all__ = [
     "CallCenterService",
     "CallSweeper",
     "DialOutcome",
+    "InboundCall",
     "LineSetup",
     "ReminderPlan",
     "SaraVoice",
+    "command_id",
 ]

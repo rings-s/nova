@@ -1,6 +1,6 @@
 """Sara's voice: text-to-speech over an OpenAI-compatible `/audio/speech` server.
 
-Infrastructure only. The server is NOVA's own `tts` compose service
+Infrastructure only. The server is Nuvyra's own `tts` compose service
 (`infra/tts`, ADR-0018), running Qwen3-TTS through its `qwen-tts` package:
 Qwen3-TTS does not ship Arabic, so the model is the community Saudi fine-tune
 `vadimbelsky/qwen3-TTS-KSA` (Apache-2.0; one baked-in voice, `ksa_speaker`;
@@ -13,15 +13,15 @@ and `instructions`, as vLLM-Omni also takes them. The answer is the whole clip
 as WAV.
 
 Speech is never required. Unset, slow, failing, or asked for a language it
-does not speak, the synthesiser answers None and Unifonic's own voice reads the
+does not speak, the synthesiser answers None and Telnyx's own voice reads the
 text. A caller hears Sara either way.
 
 What comes back is checked before it is kept: a WAV, mono, PCM, at the rate
 asked for. Anything else (an error page answered with 200, MP3, 24 kHz because
 the server ignored `sample_rate`) would be cached for an hour and played as
-noise, so it is refused and Unifonic reads the text.
+noise, so it is refused and Telnyx reads the text.
 
-Generated audio is kept in Redis (`AudioStore`) for Unifonic to fetch, keyed
+Generated audio is kept in Redis (`AudioStore`) for Telnyx to fetch, keyed
 by an HMAC of voice and words. The key is the audio's URL: unguessable without
 the secret, and the same words said again (a greeting, "press 1") are served
 without generating them twice.
@@ -117,7 +117,7 @@ class OpenAISpeechSynthesizer:
                     f"{self.base_url}/audio/speech", json=body, headers=headers
                 )
         except httpx.HTTPError as exc:
-            # A timeout lands here too: Unifonic's voice reads it instead.
+            # A timeout lands here too: Telnyx's voice reads it instead.
             logger.warning("voice_tts_unavailable", extra={"error": repr(exc)})
             return None
         if not response.is_success or not response.content:
@@ -165,7 +165,7 @@ class AudioStore(Protocol):
 
 class RedisAudioStore:
     """Clips in Redis with a TTL. Unreachable Redis: nothing kept, nothing served,
-    and `put` says so, so Unifonic reads the text rather than fetch a 404."""
+    and `put` says so, so Telnyx reads the text rather than fetch a 404."""
 
     def __init__(self, redis: Any) -> None:
         self._redis = redis
@@ -225,7 +225,7 @@ def audio_key(text: str, *, voice: str, secret: str) -> str:
 
 
 def build_speech_synthesizer(settings: Any) -> OpenAISpeechSynthesizer | None:
-    """The configured voice, or None for Unifonic's own."""
+    """The configured voice, or None for Telnyx's own."""
     if not settings.voice_tts_base_url:
         return None
     return OpenAISpeechSynthesizer(
