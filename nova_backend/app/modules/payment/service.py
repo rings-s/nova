@@ -17,8 +17,18 @@ from app.core.events import publish_event
 from app.core.security import Principal
 from app.core.values import Money, TimeRange
 from app.integrations.base import IntegrationNotConfiguredError
+from app.integrations.payments.bnpl import (
+    BnplBuyer,
+    BnplCheckoutRequest,
+    BnplGateway,
+    BnplLine,
+    BnplOrder,
+    BnplStatus,
+    is_configured,
+)
 from app.integrations.payments.moyasar import (
     MIN_INVOICE_AMOUNT_MINOR,
+    NotConfiguredPaymentGateway,
     PaymentGateway,
     PaymentGatewayError,
 )
@@ -34,6 +44,7 @@ from app.modules.payment.domain import (
     PaymentFact,
     PaymentStatus,
     Refund,
+    SettledRefund,
     WebhookSignatureError,
     assert_return_url_allowed,
     deposit_for,
@@ -48,6 +59,7 @@ from app.modules.payment.events import (
     PaymentRefunded,
 )
 from app.modules.payment.exceptions import (
+    BnplAmountOutOfRangeError,
     PaymentNotConfirmedError,
     PaymentNotFoundError,
     UnknownWebhookPaymentError,
@@ -91,6 +103,24 @@ class PaymentFormConfig:
     #: Where Moyasar sends the payer after paying or 3-D Secure, with its own
     #: `id`, `status` and `message` added to the query.
     callback_url: str
+    #: The merchant name on Apple Pay's sheet. Set only when Apple Pay is on
+    #: (`MOYASAR_APPLE_PAY_LABEL`); an Apple Pay payment lands on the same
+    #: invoice, so capture and `/sync` treat it exactly like a card.
+    apple_pay_label: str | None = None
+
+
+#: How a customer pays: Moyasar's form (cards, Apple Pay) or a BNPL provider.
+CARD = "card"
+BNPL_METHODS = ("tabby", "tamara")
+
+
+@dataclass(frozen=True)
+class PaymentOption:
+    """One way to pay this booking, and what it would charge."""
+
+    method: str
+    amount: Money
+    available: bool
 
 
 @dataclass(frozen=True)
@@ -115,6 +145,10 @@ class PaymentService:
         default_deposit_percent: int = 0,
         checkout_ttl_minutes: int = 30,
         publishable_key: str | None = None,
+        apple_pay_label: str | None = None,
+        bnpl: dict[str, BnplGateway] | None = None,
+        customers: Any = None,
+        catalog: Any = None,
     ) -> None:
         self.repository = repository
         self.gateway = gateway
@@ -127,6 +161,13 @@ class PaymentService:
         #: Moyasar's publishable key, for the embedded Payment Form. None means
         #: payers use the invoice's hosted page instead.
         self.publishable_key = publishable_key
+        self.apple_pay_label = apple_pay_label
+        #: Tabby and Tamara (ADR-0022), keyed by `payments.gateway`.
+        self.bnpl = bnpl or {}
+        #: identity's `CustomerService` and catalog's `CatalogService`: who is
+        #: paying and for what, which BNPL providers score on. Only BNPL needs them.
+        self.customers = customers
+        self.catalog = catalog
 
     @property
     def session(self):
@@ -142,6 +183,8 @@ class PaymentService:
         amount: Decimal | None = None,
         currency: str | None = None,
         metadata: dict[str, str] | None = None,
+        method: str = CARD,
+        locale: str = "ar",
     ) -> PaymentIntent:
         """Starts a payment for a booking, and moves it to PENDING_PAYMENT.
 
@@ -154,11 +197,16 @@ class PaymentService:
         assert_return_url_allowed(return_url, app_url=self.public_app_url)
         booking = await self.bookings.get(booking_id)
 
+        # A leg of a multi-service visit pays for the whole visit (ADR-0023).
+        legs = await self.bookings.visit_legs(booking_id)
+
+        if method in BNPL_METHODS:
+            return await self._create_bnpl_intent(
+                booking, legs, method=method, return_url=return_url, amount=amount, locale=locale
+            )
+
         if amount is None:
-            due = deposit_for(booking.price, deposit_percent=self.default_deposit_percent)
-            # A 0% deposit policy still produces a payable record when someone
-            # explicitly asks to pay — they are settling the full price.
-            due = booking.price if due.amount == 0 else due
+            due = self._deposit_due(_total(legs))
         else:
             due = Money(amount=amount, currency=currency or booking.price.currency)
 
@@ -180,7 +228,7 @@ class PaymentService:
         # payment's id: the page they land on asks `reconcile` what happened.
         landing = with_query(return_url, payment=str(payment.id))
         # Shown to the payer on Moyasar's checkout page or form.
-        description = f"NOVA booking {booking_id.hex[:8].upper()}"
+        description = f"Nuvyra booking {booking_id.hex[:8].upper()}"
         try:
             invoice = await self.gateway.create_invoice(
                 amount_minor=amount_minor,
@@ -220,17 +268,10 @@ class PaymentService:
                     currency=due.currency,
                     description=description,
                     callback_url=landing,
+                    apple_pay_label=self.apple_pay_label,
                 )
 
-        # The booking now waits on money. Deliberately not CONFIRMED: docs/06
-        # section 7 keeps the two state machines separate.
-        #
-        # Compared against the enum member rather than `.value`: BookingStatus
-        # is a StrEnum, so this holds whether the status arrived as the enum or
-        # as a bare string from a raw insert. `.value` assumes the former and
-        # raises AttributeError on the latter.
-        if booking.status == BookingStatus.DRAFT:
-            await self.bookings.require_payment(booking_id)
+        await self._await_payment(legs)
 
         await publish_event(
             self.session,
@@ -316,11 +357,12 @@ class PaymentService:
         saved = await self.repository.save(payment)
 
         if confirm_booking and saved.booking_id is not None:
-            booking = await self.bookings.get(saved.booking_id)
-            # Only advance a booking that is actually waiting. A cancelled
-            # booking whose payment lands late must not spring back to life.
-            if booking.status in (BookingStatus.DRAFT, BookingStatus.PENDING_PAYMENT):
-                await self.bookings.confirm(saved.booking_id)
+            # Every leg of a visit: one payment pays for all of them (ADR-0023).
+            for booking in await self.bookings.visit_legs(saved.booking_id):
+                # Only advance a booking that is actually waiting. A cancelled
+                # booking whose payment lands late must not spring back to life.
+                if booking.status in (BookingStatus.DRAFT, BookingStatus.PENDING_PAYMENT):
+                    await self.bookings.confirm(booking.id)
 
         await publish_event(
             self.session,
@@ -330,6 +372,7 @@ class PaymentService:
                 booking_id=saved.booking_id,
                 amount=str(saved.amount.amount),
                 currency=saved.amount.currency,
+                captured_at=saved.captured_at or now,
             ),
         )
         return saved
@@ -387,8 +430,17 @@ class PaymentService:
                 "This payment's gateway record is incomplete; refund it from the Moyasar dashboard."
             )
 
+        refund_id = uuid4()
         gateway_refund_id: str | None = None
-        if payment.gateway_payment_id:
+        if payment.gateway in self.bnpl and payment.gateway_payment_id:
+            gateway_refund_id = await self.bnpl[payment.gateway].refund(
+                payment.gateway_payment_id,
+                amount=refund_amount.amount,
+                currency=refund_amount.currency,
+                reference_id=str(refund_id),
+                reason=reason,
+            )
+        elif payment.gateway_payment_id:
             result = await self.gateway.refund(
                 payment.gateway_payment_id, amount_minor=to_minor_units(refund_amount)
             )
@@ -396,7 +448,7 @@ class PaymentService:
 
         self.repository.add_refund(
             Refund(
-                id=uuid4(),
+                id=refund_id,
                 payment_id=payment.id,
                 amount=refund_amount,
                 reason=reason,
@@ -414,6 +466,8 @@ class PaymentService:
                 booking_id=saved.booking_id,
                 amount=str(refund_amount.amount),
                 currency=refund_amount.currency,
+                refund_id=refund_id,
+                refunded_at=now,
             ),
         )
         return saved
@@ -465,12 +519,18 @@ class PaymentService:
         Moyasar's guidance is to fetch the payment and check its status, amount
         and currency before fulfilling, whatever the redirect claimed. This is
         that check, and it makes a payment confirm even where webhooks cannot
-        reach NOVA (a laptop, a firewall). Safe to call any number of times: a
+        reach Nuvyra (a laptop, a firewall). Safe to call any number of times: a
         payment already settled or failed is returned as it is.
         """
         payment = await self.get(payment_id)
         if payment.status in _FINAL_STATUSES:
             return payment
+
+        if payment.gateway in self.bnpl:
+            if not payment.gateway_payment_id:
+                return payment
+            order = await self.bnpl[payment.gateway].fetch_order(payment.gateway_payment_id)
+            return await self._apply_bnpl_order(payment, order, webhook_verified=False)
 
         if payment.gateway_payment_id:
             remote = await self.gateway.fetch_payment(payment.gateway_payment_id)
@@ -494,6 +554,211 @@ class PaymentService:
             status = str(invoice.get("status") or "").lower()
             if status in _CLOSED_INVOICE_STATUSES:
                 return await self.fail(payment.id, code=f"checkout_{status}")
+        return payment
+
+    # --- buy now, pay later (Tabby, Tamara; ADR-0022) --------------------------
+
+    async def payment_options(self, booking_id: UUID) -> list[PaymentOption]:
+        """What each way to pay would charge for this booking, and whether it is
+        offered: the card deposit, and each BNPL provider for the full price."""
+        legs = await self.bookings.visit_legs(booking_id)
+        deposit = self._deposit_due(_total(legs))
+        options = [
+            PaymentOption(
+                method=CARD,
+                amount=deposit,
+                available=not isinstance(self.gateway, NotConfiguredPaymentGateway),
+            )
+        ]
+        full = _full_price(legs)
+        for name in BNPL_METHODS:
+            gateway = self.bnpl.get(name)
+            options.append(
+                PaymentOption(
+                    method=name,
+                    amount=full,
+                    available=gateway is not None
+                    and is_configured(gateway)
+                    and gateway.min_amount <= full.amount <= gateway.max_amount,
+                )
+            )
+        return options
+
+    async def apply_bnpl_order(
+        self, provider: str, order_id: str, *, webhook_verified: bool
+    ) -> Payment:
+        """A Tabby or Tamara webhook: reads the provider's record of the order and
+        applies it. The notification itself decides nothing."""
+        payment = await self.repository.find_for_gateway(
+            gateway_payment_id=order_id, gateway_invoice_id=None
+        )
+        if payment is None or payment.gateway != provider:
+            raise UnknownWebhookPaymentError(order_id)
+        if payment.status in _FINAL_STATUSES:
+            return payment
+        order = await self.bnpl[provider].fetch_order(order_id)
+        return await self._apply_bnpl_order(payment, order, webhook_verified=webhook_verified)
+
+    def _deposit_due(self, price: Money) -> Money:
+        """The card deposit. A 0% policy still produces a payable record when
+        someone explicitly asks to pay: they are settling the full price."""
+        due = deposit_for(price, deposit_percent=self.default_deposit_percent)
+        return price if due.amount == 0 else due
+
+    async def _await_payment(self, legs: list[Any]) -> None:
+        """Every leg still a draft now waits on money. Deliberately not
+        CONFIRMED: docs/06 section 7 keeps the two state machines separate.
+
+        Compared against the enum member rather than `.value`: BookingStatus is
+        a StrEnum, so this holds whether the status arrived as the enum or as a
+        bare string from a raw insert."""
+        for leg in legs:
+            if leg.status == BookingStatus.DRAFT:
+                await self.bookings.require_payment(leg.id)
+
+    async def _create_bnpl_intent(
+        self,
+        booking: Any,
+        legs: list[Any],
+        *,
+        method: str,
+        return_url: str,
+        amount: Decimal | None,
+        locale: str,
+    ) -> PaymentIntent:
+        """Opens a Tabby or Tamara checkout for the booking's full price."""
+        gateway = self.bnpl.get(method)
+        if gateway is None or not is_configured(gateway):
+            raise IntegrationNotConfiguredError(method.title())
+        due = (
+            Money(amount=amount, currency=booking.price.currency)
+            if amount is not None
+            else _full_price(legs)
+        )
+        if not gateway.min_amount <= due.amount <= gateway.max_amount:
+            raise BnplAmountOutOfRangeError(method)
+        if self.customers is None or self.catalog is None:
+            raise IntegrationNotConfiguredError(method.title())
+
+        customer = await self.customers.get(booking.customer_id)
+        location = await self.catalog.get_location(booking.location_id)
+        language = "ar" if locale == "ar" else "en"
+        lines = []
+        for leg in legs:
+            service = await self.catalog.get_service(leg.service_id)
+            lines.append(
+                BnplLine(
+                    reference_id=str(leg.id),
+                    title=service.name_ar if language == "ar" else service.name_en,
+                    unit_amount=leg.price.amount - (leg.discount or Decimal("0")),
+                )
+            )
+        if amount is not None:
+            # A staff-named amount is one line: the provider checks lines
+            # against the total.
+            lines = [
+                BnplLine(reference_id=str(booking.id), title=lines[0].title, unit_amount=due.amount)
+            ]
+
+        payment = await self.repository.add_payment(
+            Payment(
+                id=uuid4(),
+                tenant_id=self.tenant_id,
+                booking_id=booking.id,
+                amount=due,
+                status=PaymentStatus.PENDING,
+                gateway=method,
+            )
+        )
+        landing = with_query(return_url, payment=str(payment.id))
+        checkout = await gateway.create_checkout(
+            BnplCheckoutRequest(
+                reference_id=str(payment.id),
+                amount=due.amount,
+                currency=due.currency,
+                description=f"Nuvyra booking {booking.id.hex[:8].upper()}",
+                buyer=BnplBuyer(
+                    name=customer.full_name,
+                    phone=customer.phone,
+                    email=customer.email,
+                    registered_since=customer.created_at or datetime.now(UTC),
+                ),
+                lines=lines,
+                city=location.city or "Riyadh",
+                # Branches have a pin, not a street address: the branch name
+                # stands in for the shipping address a service never needs.
+                address=location.name_en,
+                success_url=landing,
+                cancel_url=landing,
+                failure_url=landing,
+                locale=language,
+            )
+        )
+        payment.gateway_invoice_id = checkout.checkout_id
+        payment.gateway_payment_id = checkout.order_id
+        payment = await self.repository.save(payment)
+
+        await self._await_payment(legs)
+        await publish_event(
+            self.session,
+            PaymentIntentCreated(
+                tenant_id=self.tenant_id,
+                payment_id=payment.id,
+                booking_id=booking.id,
+                amount=str(due.amount),
+                currency=due.currency,
+            ),
+        )
+        return PaymentIntent(payment=payment, redirect_url=checkout.redirect_url, checkout=None)
+
+    async def _apply_bnpl_order(
+        self, payment: Payment, order: BnplOrder, *, webhook_verified: bool
+    ) -> Payment:
+        """The provider's record of an order becomes ours. Approved orders are
+        authorised and captured here: until captured, nothing is owed to Nuvyra."""
+        gateway = self.bnpl[payment.gateway]
+        if order.reference_id and order.reference_id != str(payment.id):
+            raise PaymentCheckoutMismatchError(
+                expected_invoice_id=str(payment.id), invoice_id=order.reference_id
+            )
+        status = order.status
+        if status in (BnplStatus.APPROVED, BnplStatus.AUTHORIZED, BnplStatus.CAPTURED) and (
+            order.currency != payment.amount.currency or order.amount != payment.amount.amount
+        ):
+            raise PaymentAmountMismatchError(
+                expected=payment.amount,
+                amount_minor=int(order.amount * 100),
+                currency=order.currency,
+            )
+
+        if status is BnplStatus.APPROVED:
+            await gateway.authorise(order.order_id)
+            status = BnplStatus.AUTHORIZED
+
+        if status is BnplStatus.AUTHORIZED:
+            if payment.status is PaymentStatus.PENDING:
+                payment.mark_authorized()
+                payment = await self.repository.save(payment)
+            try:
+                await gateway.capture(
+                    order.order_id,
+                    amount=payment.amount.amount,
+                    currency=payment.amount.currency,
+                    reference_id=str(payment.id),
+                )
+            except PaymentGatewayError:
+                # Captured already by a concurrent sync or webhook?
+                again = await gateway.fetch_order(order.order_id)
+                if again.status is not BnplStatus.CAPTURED:
+                    raise
+            status = BnplStatus.CAPTURED
+
+        if status is BnplStatus.CAPTURED:
+            return await self.capture(payment.id, webhook_verified=webhook_verified)
+
+        if status is BnplStatus.FAILED:
+            return await self.fail(payment.id, code=f"{payment.gateway}_{order.raw_status}")
+
         return payment
 
     async def _apply_remote_payment(
@@ -603,6 +868,23 @@ class PaymentWebhookProcessor:
         )
         return event, False
 
+    async def record_external(
+        self, *, external_id: str, event_type: str | None, payload: dict[str, Any]
+    ) -> tuple[Any, bool]:
+        """`record`, for a provider whose events carry no id of their own (Tabby,
+        Tamara): the caller names what makes one delivery distinct."""
+        existing = await self.events.find(provider=self.provider, external_event_id=external_id)
+        if existing is not None:
+            return existing, True
+        event = await self.events.record(
+            provider=self.provider,
+            external_event_id=external_id,
+            event_type=event_type,
+            payload=payload,
+            signature_verified=True,
+        )
+        return event, False
+
     async def resolve_tenant(
         self, gateway_payment_id: str, gateway_invoice_id: str | None = None
     ) -> UUID:
@@ -610,6 +892,24 @@ class PaymentWebhookProcessor:
         if tenant_id is None:
             raise UnknownWebhookPaymentError(gateway_payment_id)
         return tenant_id
+
+
+def _total(legs: list[Any]) -> Money:
+    """What a visit's legs cost together, before any discount."""
+    return Money(
+        amount=sum((leg.price.amount for leg in legs), Decimal("0")),
+        currency=legs[0].price.currency,
+    )
+
+
+def _full_price(legs: list[Any]) -> Money:
+    """What a visit's legs cost together, net of the counter's discounts."""
+    return Money(
+        amount=sum(
+            (leg.price.amount - (leg.discount or Decimal("0")) for leg in legs), Decimal("0")
+        ),
+        currency=legs[0].price.currency,
+    )
 
 
 __all__ = ["PaymentIntent", "PaymentService", "PaymentWebhookProcessor"]
@@ -627,5 +927,9 @@ class SettlementReader:
     async def list_captured_between(
         self, *, start: datetime, end: datetime
     ) -> list[CapturedPayment]:
-        """Prepayments captured in `[start, end)`, net of refunds."""
+        """Prepayments captured in `[start, end)`, gross."""
         return await self.settlements.list_captured_between(start=start, end=end)
+
+    async def list_refunds_between(self, *, start: datetime, end: datetime) -> list[SettledRefund]:
+        """Refunds made in `[start, end)`, which that day's payout claws back."""
+        return await self.settlements.list_refunds_between(start=start, end=end)

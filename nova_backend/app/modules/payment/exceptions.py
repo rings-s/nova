@@ -44,3 +44,15 @@ class PaymentNotConfirmedError(DomainError):
             f"The webhook reports payment '{gateway_payment_id}' as '{claimed}', "
             f"but the gateway reports '{actual or 'no status'}'."
         )
+
+
+class BnplAmountOutOfRangeError(DomainError):
+    """The visit costs less or more than Tabby or Tamara will split (ADR-0022)."""
+
+    status_code = 422
+    code = "bnpl_amount_out_of_range"
+
+    def __init__(self, provider: str) -> None:
+        super().__init__(
+            f"{provider.title()} isn't available for this amount. Choose another way to pay."
+        )

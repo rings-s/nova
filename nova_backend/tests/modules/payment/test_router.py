@@ -260,10 +260,30 @@ class TestCheckout:
             "currency": "SAR",
             "description": opened["description"],
             "callback_url": opened["success_url"],
+            # No `MOYASAR_APPLE_PAY_LABEL`: cards only.
+            "apple_pay_label": None,
         }
         assert body["checkout"]["callback_url"].endswith(f"&payment={payment_id}")
         # The hosted page stays available for the same invoice.
         assert body["redirect_url"] == "https://checkout.moyasar.com/inv_1"
+
+    async def test_with_an_apple_pay_label_the_form_offers_apple_pay(
+        self, client: AsyncClient, draft_booking: BookingRecord, checkout, monkeypatch
+    ) -> None:
+        get_settings.cache_clear()
+        monkeypatch.setenv("MOYASAR_PUBLISHABLE_KEY", "pk_test_form")
+        monkeypatch.setenv("MOYASAR_APPLE_PAY_LABEL", "Nuvyra")
+        try:
+            response = await _open(client, draft_booking)
+        finally:
+            monkeypatch.delenv("MOYASAR_PUBLISHABLE_KEY")
+            monkeypatch.delenv("MOYASAR_APPLE_PAY_LABEL")
+            get_settings.cache_clear()
+
+        assert response.status_code == 201
+        # Same invoice and amount as a card: Apple Pay pays it the same way.
+        assert response.json()["checkout"]["apple_pay_label"] == "Nuvyra"
+        assert response.json()["checkout"]["invoice_id"] == "inv_1"
 
     async def test_returning_from_a_paid_checkout_captures_and_confirms(
         self, client: AsyncClient, db_session, draft_booking: BookingRecord, checkout

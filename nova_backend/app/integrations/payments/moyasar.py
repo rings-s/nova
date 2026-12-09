@@ -13,7 +13,7 @@ Written against Moyasar's API reference (https://docs.moyasar.com/api/):
   posts card details straight to Moyasar with the *publishable* key; Moyasar
   refuses a form payment whose amount differs from the invoice's. The
   invoice's `url`, its hosted checkout page, is the fallback when no
-  publishable key is configured. Card data never reaches NOVA either way, and
+  publishable key is configured. Card data never reaches Nuvyra either way, and
   this adapter never calls `POST /v1/payments`: that needs a `source`, which
   is the form's job, not a server's.
 - **Amounts are integers in the smallest unit** (halalas for SAR); an invoice
@@ -52,7 +52,7 @@ MIN_INVOICE_AMOUNT_MINOR = 100
 class PaymentGatewayError(DomainError):
     """Moyasar answered with an error, or could not be reached.
 
-    A 502 rather than a 500: nothing in NOVA broke, and the request may well
+    A 502 rather than a 500: nothing in Nuvyra broke, and the request may well
     succeed if tried again. Moyasar's own message is logged, not returned —
     it can name account settings a payer has no business seeing.
     """
@@ -68,7 +68,7 @@ class PaymentGatewayError(DomainError):
 
 
 class PaymentGateway(Protocol):
-    """Operations NOVA needs from Moyasar."""
+    """Operations Nuvyra needs from Moyasar."""
 
     async def create_invoice(
         self,

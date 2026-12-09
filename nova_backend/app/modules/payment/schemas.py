@@ -5,7 +5,7 @@ Layer rule: pydantic only. These are not the domain model and not the table.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import Field
@@ -27,6 +27,22 @@ class CreatePaymentIntentRequest(ApiSchema):
     #: tenant's deposit policy — a client must not get to decide what it owes.
     amount: Decimal | None = Field(default=None, ge=0)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
+    #: `card` is Moyasar's form (cards, Apple Pay) for the deposit; `tabby` and
+    #: `tamara` split the full price into instalments (ADR-0022) and answer
+    #: with `redirect_url` to the provider's page.
+    method: Literal["card", "tabby", "tamara"] = "card"
+    #: The language of the provider's page: `ar` or `en`.
+    locale: Literal["ar", "en"] = "ar"
+
+
+class PaymentOptionOut(ApiSchema):
+    """One way to pay a booking. `amount` is what that way charges now: the
+    deposit by card, the full price in instalments."""
+
+    method: Literal["card", "tabby", "tamara"]
+    amount: Decimal
+    currency: str
+    available: bool
 
 
 class PaymentOut(ApiSchema):
@@ -60,6 +76,8 @@ class PaymentFormConfigOut(ApiSchema):
     #: Where Moyasar sends the payer afterwards, with `id`, `status` and
     #: `message` added. None of those are trusted: the page calls `/sync`.
     callback_url: str
+    #: Set when Apple Pay is offered: the merchant name on Apple's payment sheet.
+    apple_pay_label: str | None = None
 
 
 class PaymentIntentOut(ApiSchema):

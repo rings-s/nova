@@ -7,6 +7,7 @@ loses fils.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from app.core.events import DomainEvent
@@ -30,6 +31,8 @@ class PaymentCaptured(DomainEvent):
     booking_id: UUID | None
     amount: str
     currency: str
+    #: When the money arrived: the date the salon's books record it on.
+    captured_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -47,3 +50,6 @@ class PaymentRefunded(DomainEvent):
     booking_id: UUID | None
     amount: str
     currency: str
+    #: Which refund, of possibly several partial ones: the ledger's dedupe key.
+    refund_id: UUID | None = None
+    refunded_at: datetime | None = None
