@@ -11,7 +11,7 @@ Design notes:
 
   - Tokens are HMAC-SHA256 JWTs verified with `settings.secret_key`. Implemented
     on the stdlib rather than adding a dependency, and deliberately verify-only
-    — NOVA does not mint production tokens here.
+    — Nuvyra does not mint production tokens here.
   - Verification is constant-time (`hmac.compare_digest`) to avoid leaking the
     signature through timing.
   - `alg` is pinned to HS256. Accepting the token's own `alg` header is the
@@ -66,6 +66,15 @@ class AuthorizationError(DomainError):
     code = "forbidden"
 
 
+class MfaEnrollmentRequiredError(AuthorizationError):
+    """An owner or manager (or a superuser) without two-factor sign-in (ADR-0024)."""
+
+    code = "mfa_enrollment_required"
+
+    def __init__(self) -> None:
+        super().__init__("Turn on two-factor sign-in to manage a business.")
+
+
 class PrincipalKind(StrEnum):
     STAFF = "staff"
     CUSTOMER = "customer"
@@ -84,6 +93,11 @@ class Principal:
     kind: PrincipalKind
     tenant_ids: frozenset[UUID] = field(default_factory=frozenset)
     roles: frozenset[str] = field(default_factory=frozenset)
+    #: Whether the account behind the token has two-factor sign-in on. Every
+    #: token minted since it was turned on passed it (enrolling revokes the
+    #: older ones). False for any real bearer token until `get_principal` reads
+    #: the account; the default only serves principals the app builds itself.
+    second_factor: bool = True
 
     @property
     def is_staff(self) -> bool:
@@ -96,7 +110,7 @@ class Principal:
             return True
 
         # A customer may transact with any salon on the platform, including one
-        # they have never visited. NOVA is a marketplace: requiring a prior
+        # they have never visited. Nuvyra is a marketplace: requiring a prior
         # relationship before the first booking is a contradiction, and it was
         # a real one — `_issue_pair` assigns kind=CUSTOMER exactly when a user
         # has no memberships, so every customer principal was refused by every
@@ -287,7 +301,14 @@ def purpose_key(secret: str, purpose: str) -> str:
     return hmac.new(secret.encode(), f"nova:{purpose}".encode(), sha256).hexdigest()
 
 
-def issue_purpose_token(*, subject_id: UUID, purpose: str, secret: str, ttl_seconds: int) -> str:
+def issue_purpose_token(
+    *,
+    subject_id: UUID,
+    purpose: str,
+    secret: str,
+    ttl_seconds: int,
+    extra_claims: dict[str, str] | None = None,
+) -> str:
     """Mints a single-purpose JWT: no `kind`, no `tenants`, no `roles`.
 
     For actions that need to prove *something narrow* about one account —
@@ -306,9 +327,14 @@ def issue_purpose_token(*, subject_id: UUID, purpose: str, secret: str, ttl_seco
     lock-screen notification preview, sitting in chat history. A claim that
     would be sensitive on that channel does not belong in the token; look it
     up server-side from `sub` instead.
+
+    `extra_claims` binds the token to server-side state without naming it, for
+    example a fingerprint of the password hash a reset link was issued against,
+    which makes that link single-use. They cannot replace a standard claim.
     """
     now = int(time.time())
-    claims = {
+    claims: dict[str, str | int] = {
+        **(extra_claims or {}),
         "sub": str(subject_id),
         "typ": purpose,
         "jti": secrets.token_urlsafe(16),
@@ -343,6 +369,7 @@ def _principal_from_claims(claims: dict) -> Principal:
             kind=PrincipalKind(claims.get("kind", PrincipalKind.CUSTOMER)),
             tenant_ids=frozenset(UUID(t) for t in claims.get("tenants", [])),
             roles=frozenset(claims.get("roles", [])),
+            second_factor=False,
         )
     except (KeyError, ValueError, TypeError, AttributeError) as exc:
         raise AuthenticationError("Token claims are invalid.") from exc
@@ -354,12 +381,16 @@ class TokenState:
 
     token_version: int
     is_active: bool
+    totp_enabled: bool = False
 
 
 #: Reads an account's current `TokenState`, or None when there is no such account.
 TokenStateLookup = Callable[[UUID], Awaitable[TokenState | None]]
 
-_TOKEN_STATE_SQL = text("SELECT token_version, is_active FROM users WHERE id = :id")
+_TOKEN_STATE_SQL = text(
+    "SELECT token_version, is_active, totp_enabled_at IS NOT NULL AS totp_enabled"
+    " FROM users WHERE id = :id"
+)
 
 
 async def token_state_in(session: AsyncSession, subject_id: UUID) -> TokenState | None:
@@ -371,7 +402,9 @@ async def token_state_in(session: AsyncSession, subject_id: UUID) -> TokenState 
     row = (await session.execute(_TOKEN_STATE_SQL, {"id": subject_id})).first()
     if row is None:
         return None
-    return TokenState(token_version=row.token_version, is_active=row.is_active)
+    return TokenState(
+        token_version=row.token_version, is_active=row.is_active, totp_enabled=row.totp_enabled
+    )
 
 
 async def read_token_state(subject_id: UUID) -> TokenState | None:
@@ -427,7 +460,7 @@ def _service_kind_refusal(env: str) -> str | None:
 
 async def _assert_token_is_current(
     principal: Principal, claims: dict, lookup: TokenStateLookup
-) -> None:
+) -> TokenState:
     """Refuses a token its account has since revoked.
 
     The checks `AuthService.refresh` makes, made on every request. Without them
@@ -439,6 +472,7 @@ async def _assert_token_is_current(
         raise AuthenticationError("Account is no longer active.")
     if claims.get("ver", 0) != state.token_version:
         raise AuthenticationError("Token has been revoked.")
+    return state
 
 
 #: Declares bearer auth in the OpenAPI document, so `/docs` has an Authorize
@@ -489,8 +523,24 @@ async def get_principal(
         if refusal is not None:
             raise AuthenticationError(refusal)
     else:
-        await _assert_token_is_current(principal, claims, token_state)
+        state = await _assert_token_is_current(principal, claims, token_state)
+        principal = replace(principal, second_factor=state.totp_enabled)
     return principal_at_tenant(principal, _path_tenant_id(request))
+
+
+def needs_second_factor(principal: Principal, settings: Settings) -> bool:
+    """True for a staff account holding a role that must use two-factor sign-in
+    (`MFA_REQUIRED_ROLES`: owner and manager) but has not turned it on.
+
+    Roles in a token span every business the account belongs to, so an account
+    that owns one salon enrols wherever it works.
+    """
+    return (
+        settings.mfa_enforce
+        and principal.kind is PrincipalKind.STAFF
+        and not principal.second_factor
+        and bool(principal.roles & set(settings.mfa_required_roles))
+    )
 
 
 async def get_customer_principal(
@@ -516,6 +566,8 @@ async def require_tenant_access(
     if not principal.can_access_tenant(tenant_id):
         # 403, not 404: the caller authenticated, they are simply not permitted.
         raise AuthorizationError("You do not have access to this tenant.")
+    if needs_second_factor(principal, get_settings()):
+        raise MfaEnrollmentRequiredError()
     return tenant_id
 
 

@@ -509,7 +509,7 @@ class MembershipService:
 
         Replaces granting straight to whichever account currently holds
         `email` (docs/14 TM-04): that account might not be who the inviter
-        means, if someone else registered the address first — NOVA has no
+        means, if someone else registered the address first — Nuvyra has no
         way to tell "the real new hire" from "whoever typed this email in
         first", and a token is what makes that distinction unnecessary.
 

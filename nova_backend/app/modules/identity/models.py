@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -12,7 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ARRAY, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -21,7 +22,7 @@ from app.modules.identity.domain import MembershipRole
 
 
 class Tenant(Base, UUIDPKMixin, TimestampMixin):
-    """A business on NOVA (e.g. a salon or spa brand).
+    """A business on Nuvyra (e.g. a salon or spa brand).
 
     The tenant is the isolation boundary for every other module — see
     `TenantOwnedMixin` and `TenantScopedRepository`, and ADR-0003 for the
@@ -62,7 +63,7 @@ class User(Base, UUIDPKMixin, TimestampMixin):
     #: Never the password. See app/core/passwords.py.
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    #: A NOVA administrator, not a salon role: may edit what is shared by every
+    #: A Nuvyra administrator, not a salon role: may edit what is shared by every
     #: tenant, such as the service categories. Never set through the API, only
     #: with `make superuser email=…`; `require_superuser` re-reads it on every
     #: request, so clearing it takes effect at once.
@@ -90,6 +91,19 @@ class User(Base, UUIDPKMixin, TimestampMixin):
     # NULL, since a verified *old* number proves nothing about a new one.
     phone_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+
+    # Two-factor sign-in (TOTP, ADR-0024). The secret itself is never stored:
+    # `core/totp.derive_secret` makes it from SECRET_KEY and this nonce. A nonce
+    # without `totp_enabled_at` is an enrolment not yet confirmed.
+    totp_nonce: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The time step of the last code that signed in; that code and older ones
+    #: are refused, so a code seen over a shoulder cannot be replayed.
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: SHA-256 of each unused recovery code. A used one is removed.
+    totp_recovery_hashes: Mapped[list[str]] = mapped_column(
+        ARRAY(String(64)), nullable=False, default=list, server_default=text("'{}'")
     )
 
     memberships: Mapped[list["Membership"]] = relationship(
@@ -129,7 +143,7 @@ class MembershipInvite(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
     person the inviter meant — received it. `email` here is informational
     only, for the inviter's own record of who they meant to reach; accepting
     an invite is authorized by the token alone, the same trust model as a
-    Slack or GitHub invite link. NOVA does not deliver the token anywhere —
+    Slack or GitHub invite link. Nuvyra does not deliver the token anywhere —
     the inviter relays it themselves, by whatever channel they would use
     regardless (their own email, WhatsApp, in person).
     """

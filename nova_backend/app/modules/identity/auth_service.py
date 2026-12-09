@@ -7,6 +7,7 @@ anything a client asserted.
 
 import asyncio
 import hashlib
+import hmac
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -15,6 +16,8 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import totp
+from app.core.events import publish_event
 from app.core.exceptions import DomainError, NotFoundError, ValidationDomainError
 from app.core.passwords import hash_password, needs_rehash, verify_password
 from app.core.rate_limit import (
@@ -28,15 +31,20 @@ from app.core.security import (
     REFRESH_TOKEN_TTL_SECONDS,
     AuthenticationError,
     AuthorizationError,
+    MfaEnrollmentRequiredError,
     Principal,
     PrincipalKind,
     decode_purpose_token,
     decode_token,
     issue_purpose_token,
     issue_token,
+    purpose_key,
 )
 from app.db.session import bypass_tenant_scope
+from app.integrations.email import EmailClient, NotConfiguredEmailClient
 from app.integrations.whatsapp.client import NotConfiguredWhatsAppClient, WhatsAppClient
+from app.modules.identity.emails import password_changed_email, password_reset_email
+from app.modules.identity.events import PasswordChanged, PasswordResetRequested
 from app.modules.identity.models import Membership, User
 
 logger = logging.getLogger(__name__)
@@ -65,6 +73,27 @@ PHONE_VERIFY_TTL_SECONDS = 10 * 60
 #: attacker who can only see the account (never its phone) should not be
 #: able to ring it with WhatsApp messages indefinitely.
 PHONE_VERIFY_REQUEST_POLICY = RateLimitPolicy(limit=3, window_seconds=15 * 60)
+
+#: A reset link is a purpose token carrying `pwf`, a fingerprint of the password
+#: hash it was issued against. Setting a new password changes the hash, so the
+#: link works once, and any earlier link dies with it, without a table of
+#: issued links to keep or clean up.
+PASSWORD_RESET_PURPOSE = "password_reset"
+PASSWORD_RESET_TTL_SECONDS = 30 * 60
+#: Per address asked about, whether or not it has an account, so the limit
+#: says nothing about which addresses do. Stops anyone using the form to flood
+#: one inbox; `login_rate_limit` already caps each client address.
+PASSWORD_RESET_REQUEST_POLICY = RateLimitPolicy(limit=3, window_seconds=60 * 60)
+
+#: The second step of a two-factor sign-in (ADR-0024): a purpose token proving
+#: the password was right, traded with a code for the real token pair. Bound to
+#: `token_version`, so a password reset or logout-everywhere voids it.
+MFA_LOGIN_PURPOSE = "mfa_login"
+MFA_LOGIN_TTL_SECONDS = 5 * 60
+#: Wrong codes per account. Five in 15 minutes against a 6-digit code accepted
+#: over three steps leaves an attacker about 1 in 66,000 per window; failures
+#: also count towards `MAX_FAILED_LOGINS`.
+TOTP_FAILURE_POLICY = RateLimitPolicy(limit=5, window_seconds=15 * 60)
 
 
 class InvalidCredentialsError(AuthenticationError):
@@ -103,6 +132,71 @@ class InvalidVerificationTokenError(ValidationDomainError):
         super().__init__("That verification link or code is invalid or has expired.")
 
 
+class InvalidResetTokenError(ValidationDomainError):
+    """One answer for a wrong, expired, used or superseded reset link."""
+
+    code = "invalid_reset_token"
+
+    def __init__(self) -> None:
+        super().__init__("That reset link is invalid or has expired. Ask for a new one.")
+
+
+class InvalidTotpCodeError(ValidationDomainError):
+    """A wrong, reused or expired code, recovery code or sign-in step.
+
+    422, not 401: a signed-in caller typing a wrong code at enrolment must not
+    set off the web client's refresh-and-retry, which a 401 does.
+    """
+
+    code = "invalid_totp_code"
+
+    def __init__(self) -> None:
+        super().__init__("That code is incorrect or has expired.")
+
+
+class IncorrectPasswordError(ValidationDomainError):
+    """The signed-in account's own password, asked again before a sensitive change."""
+
+    code = "incorrect_password"
+
+    def __init__(self) -> None:
+        super().__init__("That password is incorrect.")
+
+
+class TotpAlreadyEnabledError(DomainError):
+    status_code = 409
+    code = "totp_already_enabled"
+
+    def __init__(self) -> None:
+        super().__init__("Two-factor sign-in is already on. Turn it off first to change it.")
+
+
+class TotpNotEnabledError(DomainError):
+    status_code = 409
+    code = "totp_not_enabled"
+
+    def __init__(self) -> None:
+        super().__init__("Two-factor sign-in is not on for this account.")
+
+
+class MfaChallenge:
+    """The password was right; a code is still needed (`login_with_totp`)."""
+
+    __slots__ = ("expires_in", "mfa_token")
+
+    def __init__(self, mfa_token: str) -> None:
+        self.mfa_token = mfa_token
+        self.expires_in = MFA_LOGIN_TTL_SECONDS
+
+
+class TotpEnrolment:
+    __slots__ = ("otpauth_uri", "secret")
+
+    def __init__(self, secret: str, otpauth_uri: str) -> None:
+        self.secret = secret
+        self.otpauth_uri = otpauth_uri
+
+
 class TokenPair:
     __slots__ = ("access_token", "expires_in", "refresh_token", "token_type")
 
@@ -118,6 +212,10 @@ def _email_digest(email: str) -> str:
     return hashlib.sha256(email.encode()).hexdigest()[:32]
 
 
+def _email_locale(locale: str | None) -> str:
+    return "ar" if (locale or "").lower().startswith("ar") else "en"
+
+
 class AuthService:
     def __init__(
         self,
@@ -126,11 +224,17 @@ class AuthService:
         secret_key: str,
         limiter: RateLimiter,
         whatsapp: WhatsAppClient | None = None,
+        email: EmailClient | None = None,
+        public_app_url: str = "http://localhost:5173",
+        mfa_enforce: bool = True,
     ) -> None:
         self.session = session
         self.secret_key = secret_key
         self.limiter = limiter
         self.whatsapp = whatsapp or NotConfiguredWhatsAppClient()
+        self.email = email or NotConfiguredEmailClient()
+        self.public_app_url = public_app_url.rstrip("/")
+        self.mfa_enforce = mfa_enforce
 
     # --- registration ------------------------------------------------------
 
@@ -154,7 +258,9 @@ class AuthService:
 
     # --- login -------------------------------------------------------------
 
-    async def login(self, *, email: str, password: str, client_key: str) -> TokenPair:
+    async def login(
+        self, *, email: str, password: str, client_key: str
+    ) -> TokenPair | MfaChallenge:
         """Signs a user in, or refuses with one answer for every kind of failure.
 
         Three limits apply, each against a different attacker:
@@ -169,6 +275,9 @@ class AuthService:
         When this raises `InvalidCredentialsError` the caller must still commit.
         The failure count is the point of a failed attempt, and it used to roll
         back with the error, so no account ever locked.
+
+        An account with two-factor sign-in gets an `MfaChallenge` instead of
+        tokens; `login_with_totp` finishes the sign-in.
         """
         email = email.strip().lower()
         failures = f"login-failures:{_email_digest(email)}:{client_key}"
@@ -193,6 +302,57 @@ class AuthService:
             user.password_hash = await asyncio.to_thread(hash_password, password)
         await self.limiter.forget(failures)
 
+        await self.session.flush()
+        if user.totp_enabled_at is not None:
+            return MfaChallenge(
+                issue_purpose_token(
+                    subject_id=user.id,
+                    purpose=MFA_LOGIN_PURPOSE,
+                    secret=self.secret_key,
+                    ttl_seconds=MFA_LOGIN_TTL_SECONDS,
+                    extra_claims={"ver": str(user.token_version)},
+                )
+            )
+        return await self._issue_pair(user)
+
+    async def login_with_totp(
+        self, *, mfa_token: str, code: str | None, recovery_code: str | None
+    ) -> TokenPair:
+        """The second step: the challenge from `login`, and a code or recovery code.
+
+        Wrong codes are limited per account (`TOTP_FAILURE_POLICY`) and count
+        towards the lockout. Like `login`, the caller commits even when this
+        raises, so the count survives.
+        """
+        try:
+            claims = decode_purpose_token(
+                mfa_token, purpose=MFA_LOGIN_PURPOSE, secret=self.secret_key
+            )
+            user_id = UUID(str(claims.get("sub")))
+        except (AuthenticationError, ValueError) as exc:
+            raise InvalidTotpCodeError() from exc
+
+        user = await self.session.get(User, user_id)
+        if (
+            user is None
+            or not user.is_active
+            or user.totp_enabled_at is None
+            or str(claims.get("ver")) != str(user.token_version)
+        ):
+            raise InvalidTotpCodeError()
+
+        failures = f"totp-failures:{user.id}"
+        allowance = await self.limiter.peek(failures, TOTP_FAILURE_POLICY)
+        if not allowance.allowed:
+            raise RateLimitExceeded(allowance.retry_after_seconds, TOTP_FAILURE_POLICY)
+
+        if not self._accept_second_factor(user, code=code, recovery_code=recovery_code):
+            await self.limiter.check(failures, TOTP_FAILURE_POLICY)
+            await self._record_failed_login(user)
+            raise InvalidTotpCodeError()
+
+        user.failed_login_attempts = 0
+        await self.limiter.forget(failures)
         await self.session.flush()
         return await self._issue_pair(user)
 
@@ -252,7 +412,7 @@ class AuthService:
         return user
 
     async def require_superuser(self, principal: Principal) -> None:
-        """Refuses anyone but a NOVA administrator (`User.is_superuser`).
+        """Refuses anyone but a Nuvyra administrator (`User.is_superuser`).
 
         Read from the account row on every call, never from the token, so
         clearing the flag takes effect at once. A service principal is platform
@@ -262,7 +422,10 @@ class AuthService:
             return
         user = await self.session.get(User, principal.subject_id)
         if user is None or not user.is_superuser:
-            raise AuthorizationError("Only a NOVA administrator can do this.")
+            raise AuthorizationError("Only a Nuvyra administrator can do this.")
+        # The console reads and edits every tenant: never on a password alone.
+        if self.mfa_enforce and user.totp_enabled_at is None:
+            raise MfaEnrollmentRequiredError()
 
     # --- phone verification (docs/14 TM-01) --------------------------------
 
@@ -329,6 +492,213 @@ class AuthService:
         if user is not None:
             user.phone_verified_at = datetime.now(UTC)
         await self.session.flush()
+
+    # --- two-factor sign-in (TOTP, ADR-0024) ---------------------------------
+
+    async def begin_totp_enrolment(self, user_id: UUID) -> TotpEnrolment:
+        """A fresh secret for the authenticator app. Nothing changes at sign-in
+        until `confirm_totp_enrolment` proves the app holds it."""
+        user = await self._own_account(user_id)
+        if user.totp_enabled_at is not None:
+            raise TotpAlreadyEnabledError()
+        user.totp_nonce = totp.new_nonce()
+        await self.session.flush()
+        secret = self._totp_secret(user)
+        return TotpEnrolment(
+            secret=totp.to_base32(secret),
+            otpauth_uri=totp.provisioning_uri(secret, account=user.email),
+        )
+
+    async def confirm_totp_enrolment(self, user_id: UUID, code: str) -> tuple[list[str], TokenPair]:
+        """Turns two-factor sign-in on with a code from the app.
+
+        Returns the recovery codes, shown once, and a new token pair: every
+        token issued before this one is revoked, since none of them passed a
+        second factor.
+        """
+        user = await self._own_account(user_id)
+        if user.totp_enabled_at is not None:
+            raise TotpAlreadyEnabledError()
+        if user.totp_nonce is None:
+            raise TotpNotEnabledError()
+        step = totp.matching_step(self._totp_secret(user), code)
+        if step is None:
+            raise InvalidTotpCodeError()
+
+        codes = totp.new_recovery_codes()
+        user.totp_enabled_at = datetime.now(UTC)
+        user.totp_last_step = step
+        user.totp_recovery_hashes = [totp.hash_recovery_code(c) for c in codes]
+        user.token_version += 1
+        await self.session.flush()
+        return codes, await self._issue_pair(user)
+
+    async def disable_totp(
+        self, user_id: UUID, *, password: str, code: str | None, recovery_code: str | None
+    ) -> None:
+        """Turns it off. Needs the password and a code: a stolen session alone
+        cannot remove the second factor."""
+        user = await self._own_account(user_id)
+        if user.totp_enabled_at is None:
+            raise TotpNotEnabledError()
+        if not await asyncio.to_thread(verify_password, password, user.password_hash):
+            raise IncorrectPasswordError()
+        if not self._accept_second_factor(user, code=code, recovery_code=recovery_code):
+            raise InvalidTotpCodeError()
+        user.totp_nonce = None
+        user.totp_enabled_at = None
+        user.totp_last_step = None
+        user.totp_recovery_hashes = []
+        await self.session.flush()
+
+    async def regenerate_recovery_codes(self, user_id: UUID, code: str) -> list[str]:
+        """Replaces every recovery code, used or not. Shown once."""
+        user = await self._own_account(user_id)
+        if user.totp_enabled_at is None:
+            raise TotpNotEnabledError()
+        if not self._accept_second_factor(user, code=code, recovery_code=None):
+            raise InvalidTotpCodeError()
+        codes = totp.new_recovery_codes()
+        user.totp_recovery_hashes = [totp.hash_recovery_code(c) for c in codes]
+        await self.session.flush()
+        return codes
+
+    def _totp_secret(self, user: User) -> bytes:
+        assert user.totp_nonce is not None
+        return totp.derive_secret(self.secret_key, user_id=user.id, nonce=user.totp_nonce)
+
+    def _accept_second_factor(
+        self, user: User, *, code: str | None, recovery_code: str | None
+    ) -> bool:
+        """Checks and spends one code: an app code no older than the last one
+        used, or an unused recovery code, which is then removed."""
+        if code:
+            step = totp.matching_step(self._totp_secret(user), code, after_step=user.totp_last_step)
+            if step is None:
+                return False
+            user.totp_last_step = step
+            return True
+        if recovery_code:
+            digest = totp.hash_recovery_code(recovery_code)
+            remaining = list(user.totp_recovery_hashes or [])
+            if digest not in remaining:
+                return False
+            remaining.remove(digest)
+            user.totp_recovery_hashes = remaining
+            return True
+        return False
+
+    async def _own_account(self, user_id: UUID) -> User:
+        user = await self.session.get(User, user_id)
+        if user is None or not user.is_active:
+            raise AuthorizationError("This token does not belong to an active account.")
+        return user
+
+    # --- password reset -----------------------------------------------------
+
+    async def request_password_reset(self, *, email: str, locale: str | None) -> None:
+        """Queues a reset link for `email`, if it opens an active account.
+
+        Answers the same way for every address: the caller learns nothing about
+        which have accounts. The link is minted and sent by the worker
+        (`send_password_reset_email`), so no credential is written to the outbox
+        and the response takes as long whether an email goes out or not.
+        """
+        email = email.strip().lower()
+        allowance = await self.limiter.check(
+            f"password-reset:{_email_digest(email)}", PASSWORD_RESET_REQUEST_POLICY
+        )
+        if not allowance.allowed:
+            raise RateLimitExceeded(allowance.retry_after_seconds, PASSWORD_RESET_REQUEST_POLICY)
+
+        user = await self._find_by_email(email)
+        if user is None or not user.is_active:
+            return
+        await publish_event(
+            self.session, PasswordResetRequested(user_id=user.id, locale=_email_locale(locale))
+        )
+
+    async def send_password_reset_email(self, user_id: UUID, *, locale: str) -> None:
+        """Mints a reset link bound to the current password and emails it.
+
+        Called by the worker. An account deactivated since the request gets
+        nothing.
+        """
+        user = await self.session.get(User, user_id)
+        if user is None or not user.is_active:
+            return
+        token = issue_purpose_token(
+            subject_id=user.id,
+            purpose=PASSWORD_RESET_PURPOSE,
+            secret=self.secret_key,
+            ttl_seconds=PASSWORD_RESET_TTL_SECONDS,
+            extra_claims={"pwf": self._password_fingerprint(user.password_hash)},
+        )
+        content = password_reset_email(
+            name=user.full_name,
+            link=f"{self.public_app_url}/reset-password?token={token}",
+            ttl_minutes=PASSWORD_RESET_TTL_SECONDS // 60,
+            locale=locale,
+        )
+        await self.email.send(
+            to=user.email,
+            subject=content.subject,
+            text=content.text,
+            html=content.html,
+            category="password_reset",
+        )
+
+    async def reset_password(self, *, token: str, new_password: str, locale: str | None) -> None:
+        """Sets a new password with a link from `send_password_reset_email`.
+
+        Signs the account out everywhere (`token_version`), lifts any lockout,
+        and tells the owner by email. Two-factor sign-in, if on, still applies.
+        """
+        try:
+            claims = decode_purpose_token(
+                token, purpose=PASSWORD_RESET_PURPOSE, secret=self.secret_key
+            )
+            user_id = UUID(str(claims.get("sub")))
+        except (AuthenticationError, ValueError) as exc:
+            raise InvalidResetTokenError() from exc
+
+        user = await self.session.get(User, user_id)
+        if (
+            user is None
+            or not user.is_active
+            or not hmac.compare_digest(
+                str(claims.get("pwf") or ""), self._password_fingerprint(user.password_hash)
+            )
+        ):
+            raise InvalidResetTokenError()
+
+        user.password_hash = await asyncio.to_thread(hash_password, new_password)
+        user.token_version += 1
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        await self.session.flush()
+        await publish_event(
+            self.session, PasswordChanged(user_id=user.id, locale=_email_locale(locale))
+        )
+
+    async def send_password_changed_email(self, user_id: UUID, *, locale: str) -> None:
+        """Tells the owner their password changed. Called by the worker."""
+        user = await self.session.get(User, user_id)
+        if user is None:
+            return
+        content = password_changed_email(name=user.full_name, locale=locale)
+        await self.email.send(
+            to=user.email,
+            subject=content.subject,
+            text=content.text,
+            html=content.html,
+            category="password_changed",
+        )
+
+    def _password_fingerprint(self, password_hash: str) -> str:
+        """Names the current password without revealing anything about it."""
+        key = purpose_key(self.secret_key, "password_reset_fingerprint")
+        return hmac.new(key.encode(), password_hash.encode(), hashlib.sha256).hexdigest()[:24]
 
     # --- internals ---------------------------------------------------------
 

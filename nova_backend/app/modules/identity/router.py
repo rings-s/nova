@@ -302,7 +302,7 @@ async def invite_membership(
     The response's `token` is shown once, here, and is the entire credential
     for accepting the invite (`POST .../invites/{id}/accept`) — relaying it to
     the actual person is the caller's job, by whatever means they would use
-    anyway. NOVA never resolves this by matching `email` against an existing
+    anyway. Nuvyra never resolves this by matching `email` against an existing
     account (docs/14 TM-04): whoever registered that address first no longer
     matters, only whoever holds the token does.
     """

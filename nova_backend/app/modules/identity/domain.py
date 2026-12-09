@@ -103,7 +103,7 @@ class StaffPermission(StrEnum):
     money, commit the business to spend, or read what it earns.
     """
 
-    #: Subscribe, change plan, cancel: what the business pays NOVA.
+    #: Subscribe, change plan, cancel: what the business pays Nuvyra.
     MANAGE_SUBSCRIPTION = "manage_subscription"
     #: Money leaving the business, back to a customer.
     REFUND_PAYMENTS = "refund_payments"
@@ -122,6 +122,17 @@ class StaffPermission(StrEnum):
     #: desk needs it to check people in; a provider sees only the bookings and
     #: queue entries that name them, not everyone who ever visited.
     VIEW_CUSTOMERS = "view_customers"
+    #: Taking money at the counter: checking a customer out, recording what they
+    #: paid in cash or on the card terminal, and opening and closing the cash
+    #: drawer. The front desk's job, so the receptionist holds it; it reveals
+    #: one sale at a time, never the books.
+    TAKE_PAYMENTS = "take_payments"
+    #: Keeping the books (docs/16): the chart of accounts, manual journal
+    #: entries, expenses and suppliers, opening balances, provider commission
+    #: rules and payouts.
+    MANAGE_BOOKKEEPING = "manage_bookkeeping"
+    #: Locking a period and filing a VAT return: what the owner signs for.
+    CLOSE_BOOKS = "close_books"
 
 
 #: Which role holds which permission, in one table so a salon's policy can be
@@ -130,7 +141,7 @@ _ROLE_PERMISSIONS: dict[MembershipRole, frozenset[StaffPermission]] = {
     MembershipRole.OWNER: frozenset(StaffPermission),
     # Runs the salon day to day: refunds a customer, reads the numbers, and
     # keeps the menu and prices current, but does not decide what the business
-    # pays NOVA.
+    # pays Nuvyra.
     MembershipRole.MANAGER: frozenset(
         {
             StaffPermission.REFUND_PAYMENTS,
@@ -138,12 +149,17 @@ _ROLE_PERMISSIONS: dict[MembershipRole, frozenset[StaffPermission]] = {
             StaffPermission.VIEW_ANALYTICS,
             StaffPermission.MANAGE_CATALOG,
             StaffPermission.VIEW_CUSTOMERS,
+            StaffPermission.TAKE_PAYMENTS,
+            StaffPermission.MANAGE_BOOKKEEPING,
         }
     ),
-    # The front desk and the chair: the calendar and the queue, and nothing that
-    # moves or reveals money or changes what the salon sells. A stylist has no
-    # business reading a colleague's takings, or repricing the menu.
-    MembershipRole.RECEPTIONIST: frozenset({StaffPermission.VIEW_CUSTOMERS}),
+    # The front desk and the chair: the calendar, the queue and the till, and
+    # nothing that reveals what the business earns or changes what it sells. A
+    # stylist has no business reading a colleague's takings, or repricing the
+    # menu.
+    MembershipRole.RECEPTIONIST: frozenset(
+        {StaffPermission.VIEW_CUSTOMERS, StaffPermission.TAKE_PAYMENTS}
+    ),
     MembershipRole.PROVIDER: frozenset(),
 }
 
