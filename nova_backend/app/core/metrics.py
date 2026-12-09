@@ -33,7 +33,9 @@ def record_request(*, method: str, route: str, status: int, seconds: float) -> N
 
 #: name -> help text, for the labelled counters below.
 _COUNTER_HELP = {
-    "nova_ai_turns_total": "Assistant turns by agent and outcome (ok, handoff, degraded, busy).",
+    "nova_ai_turns_total": (
+        "Assistant turns by agent and outcome (ok, handoff, degraded, busy, abandoned)."
+    ),
     "nova_ai_tool_calls_total": "Assistant tool calls by tool and outcome (ok, refused).",
     "nova_ai_injection_total": "Messages flagged as trying to instruct the model.",
     "nova_ai_output_retries_total": (

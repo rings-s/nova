@@ -1,7 +1,7 @@
 [project]
 name = "nova-backend"
 version = "0.1.0"
-description = "NOVA backend — FastAPI vertical-slice API"
+description = "Nuvyra backend — FastAPI vertical-slice API"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.115",
@@ -26,6 +26,11 @@ dependencies = [
     "numpy>=2.5",
     "pandas>=3.0",
     "plotly>=7.0",
+    "pgvector>=0.5.1",
+    # Telnyx: Sara's phone calls (Call Control) and every WhatsApp message.
+    # `[webhooks]` brings PyNaCl, which checks each webhook's Ed25519
+    # signature (app/integrations/telnyx.py).
+    "telnyx[webhooks]>=4.193",
 ]
 
 # PydanticAI (docs/04) is deliberately NOT a hard dependency. `ai_agents` imports

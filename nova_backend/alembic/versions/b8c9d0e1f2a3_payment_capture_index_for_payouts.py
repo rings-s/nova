@@ -2,7 +2,7 @@
 
 docs/11 section 8 settles each business daily, which means one query per day
 asking for every payment captured yesterday across the whole platform. Without
-this index that query is a sequential scan of every payment NOVA has ever
+this index that query is a sequential scan of every payment Nuvyra has ever
 taken, growing forever while the job's work stays constant.
 
 Partial on `captured_at IS NOT NULL`: the rows the payout never wants — every

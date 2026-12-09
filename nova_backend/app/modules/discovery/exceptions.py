@@ -11,7 +11,7 @@ class ListingNotFoundError(NotFoundError):
     has been de-listed (an unpaid invoice at day 21, docs/11 section 8).
 
     Distinguishing them would turn the public storefront into an oracle for
-    which salons are on NOVA and which are behind on their bill — information a
+    which salons are on Nuvyra and which are behind on their bill — information a
     competitor would find useful and a customer never would.
     """
 

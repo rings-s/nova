@@ -80,7 +80,7 @@ def _event(
         "id": event_id or f"evt_{uuid4().hex[:12]}",
         "type": type,
         "created_at": datetime.now(UTC).isoformat(),
-        "account_name": "NOVA test",
+        "account_name": "Nuvyra test",
         "live": live,
         "data": data,
     }
@@ -280,7 +280,7 @@ class TestWebhookProcessing:
         qualify,
         customer_factory,
     ):
-        """The usual case: NOVA opened an invoice, and the first it hears of the
+        """The usual case: Nuvyra opened an invoice, and the first it hears of the
         payment that paid it is this webhook."""
         tenant = await tenant_factory()
         booking = await _pending_booking(
@@ -680,3 +680,29 @@ class TestOutboxDelivery:
         event.mark_published()
         assert not event.is_dead_lettered
         assert event.last_error is None
+
+
+class TestOutboxPayloads:
+    """Every event field type an event declares must survive the JSONB column."""
+
+    def test_dates_decimals_and_uuids_become_strings(self):
+        import json
+        from datetime import UTC, date, datetime
+        from decimal import Decimal
+        from uuid import uuid4
+
+        from app.core.events import _json_safe
+
+        value = {
+            "day": date(2026, 8, 1),
+            "at": datetime(2026, 8, 1, 4, tzinfo=UTC),
+            "amount": Decimal("52.50"),
+            "id": uuid4(),
+            "ids": [uuid4()],
+        }
+        safe = _json_safe(value)
+
+        json.dumps(safe)
+        assert safe["day"] == "2026-08-01"
+        assert safe["at"] == "2026-08-01T04:00:00+00:00"
+        assert safe["amount"] == "52.50"

@@ -7,6 +7,7 @@ from fastapi import Depends, Request
 
 from app.core.config import get_settings
 from app.core.rate_limit import (
+    ANALYTICS_POLICY,
     DEFAULT_POLICY,
     DISCOVERY_AVAILABILITY_POLICY,
     DISCOVERY_PHOTO_POLICY,
@@ -92,6 +93,7 @@ login_rate_limit = rate_limit(LOGIN_POLICY, scope="login")
 refresh_rate_limit = rate_limit(REFRESH_POLICY, scope="refresh")
 default_rate_limit = rate_limit(DEFAULT_POLICY, scope="api")
 write_rate_limit = rate_limit_by_principal(WRITE_POLICY, scope="write")
+analytics_rate_limit = rate_limit_by_principal(ANALYTICS_POLICY, scope="analytics")
 
 # Public marketplace routes. Necessarily `rate_limit` and not
 # `rate_limit_by_principal` — there is no principal on an anonymous request,

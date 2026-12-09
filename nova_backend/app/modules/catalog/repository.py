@@ -256,7 +256,7 @@ def _public_business() -> list:
       - `is_active`          — switched off entirely; nothing it owns is
                                bookable.
       - `is_listed`          — trading normally, but the owner chose not to
-                               advertise on NOVA.
+                               advertise on Nuvyra.
       - `hidden_by_billing`  — trading normally, but not advertised because an
                                invoice is 21 days unpaid (docs/11 §8).
 

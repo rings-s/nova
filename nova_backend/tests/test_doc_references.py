@@ -27,7 +27,6 @@ INFRA = REPO / "infra"
 #: A reference that is meant not to resolve, and why. Keyed by the document
 #: (relative to the repository root) and the path exactly as written.
 EXPECTED_MISSING: dict[tuple[str, str], str] = {
-    ("CLAUDE.md", "frontend/package.json"): "names the path CI wrongly gates on",
     (
         "docs/02-Backend-FastAPI-DDD-Structure.md",
         "core/nextcloud.py",
@@ -46,6 +45,14 @@ EXPECTED_MISSING: dict[tuple[str, str], str] = {
     (
         "docs/decisions/0013-business-photos-replace-nextcloud-media.md",
         "app/integrations/storage/nextcloud.py",
+    ): "the file this ADR removed",
+    (
+        "docs/decisions/0017-sara-call-center-on-unifonic-voice.md",
+        "integrations/voice/unifonic.py",
+    ): "history: Telnyx replaced it (ADR-0025, noted under Status)",
+    (
+        "docs/decisions/0025-telnyx-for-calls-and-whatsapp.md",
+        "integrations/voice/unifonic.py",
     ): "the file this ADR removed",
 }
 

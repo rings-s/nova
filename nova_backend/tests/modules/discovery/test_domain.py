@@ -312,7 +312,7 @@ class TestTheAttributionWindow:
         assert not is_referral_live(expires_at=now - timedelta(seconds=1), now=now)
 
     def test_expiring_exactly_now_is_over(self):
-        """The boundary resolves against NOVA, per ADR-0008.
+        """The boundary resolves against Nuvyra, per ADR-0008.
 
         Charging a salon for a customer it already had is the P1 docs/11 names;
         failing to charge for one we did introduce is only lost revenue. So the

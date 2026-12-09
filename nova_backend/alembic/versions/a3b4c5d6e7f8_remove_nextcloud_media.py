@@ -1,6 +1,6 @@
 """remove nextcloud media
 
-Nextcloud is no longer an integration NOVA supports. It existed to back one
+Nextcloud is no longer an integration Nuvyra supports. It existed to back one
 thing — the `media` module's WebDAV storage — so removing it means removing
 that module wholesale rather than swapping in a replacement adapter:
 

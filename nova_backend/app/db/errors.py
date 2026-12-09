@@ -38,6 +38,22 @@ _CONSTRAINT_ERRORS: dict[str, tuple[type[DomainError], str, str]] = {
         "already_reviewed",
         "This visit has already been rated.",
     ),
+    # The deferred trigger on the journal (migration d9e0f1a2b3c4).
+    "ck_journal_entries_balanced": (
+        ValidationDomainError,
+        "unbalanced_entry",
+        "A journal entry's debits and credits must be equal.",
+    ),
+    "uq_ledger_accounts_business_code": (
+        ConflictError,
+        "duplicate_account_code",
+        "That account code is already used in this chart.",
+    ),
+    "uq_accounting_settings_business": (
+        ConflictError,
+        "books_already_set_up",
+        "This business's books are already set up.",
+    ),
     "ck_bookings_end_after_start": (
         ValidationDomainError,
         "invalid_time_range",
@@ -47,8 +63,18 @@ _CONSTRAINT_ERRORS: dict[str, tuple[type[DomainError], str, str]] = {
 
 
 def _constraint_name(exc: IntegrityError) -> str | None:
-    diag = getattr(getattr(exc, "orig", None), "diag", None)
-    return getattr(diag, "constraint_name", None)
+    """The violated constraint's name, from whichever driver raised it.
+
+    psycopg puts it on `orig.diag`; asyncpg, which the app uses, on the native
+    exception SQLAlchemy's adapter wraps (`orig.__cause__`). Reading only the
+    first meant every mapping below fell through to the generic SQLSTATE code.
+    """
+    orig = getattr(exc, "orig", None)
+    diag = getattr(orig, "diag", None)
+    name = getattr(diag, "constraint_name", None)
+    if name is None:
+        name = getattr(getattr(orig, "__cause__", None), "constraint_name", None)
+    return name
 
 
 def _sqlstate(exc: IntegrityError) -> str | None:

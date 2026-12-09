@@ -36,7 +36,18 @@ def _module_of(path: pathlib.Path) -> str:
     return path.parent.name
 
 
-@pytest.mark.parametrize("path", _files_named("domain.py"), ids=_module_of)
+#: Pure files beside a module's domain.py that hold rules, not wiring: the
+#: accounting module's chart, posting rules, statements and ZATCA encoding.
+_PURE_FILES = [
+    MODULES_DIR / "accounting" / name
+    for name in ("chart.py", "posting.py", "reports.py", "zatca.py")
+    if (MODULES_DIR / "accounting" / name).exists()
+]
+
+
+@pytest.mark.parametrize(
+    "path", _files_named("domain.py") + _PURE_FILES, ids=lambda p: f"{_module_of(p)}/{p.name}"
+)
 def test_domain_layer_has_no_framework_imports(path: pathlib.Path) -> None:
     """The rule the whole architecture rests on.
 
@@ -62,7 +73,11 @@ def test_persistence_layer_does_not_import_web_framework(path: pathlib.Path) -> 
     assert not offenders, f"models.py in '{_module_of(path)}' imports {offenders}"
 
 
-@pytest.mark.parametrize("path", _files_named("service.py"), ids=_module_of)
+@pytest.mark.parametrize(
+    "path",
+    _files_named("service.py") + sorted((MODULES_DIR / "accounting").glob("*_service.py")),
+    ids=lambda p: f"{_module_of(p)}/{p.name}",
+)
 def test_application_layer_does_not_import_web_framework(path: pathlib.Path) -> None:
     """Services must be callable from a worker or an AI agent, not just HTTP."""
     offenders = [

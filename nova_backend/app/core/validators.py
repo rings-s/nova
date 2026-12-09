@@ -24,7 +24,7 @@ def validate_gcc_phone(phone: str, allowed_country_codes: list[str]) -> str:
     """Validates an E.164 phone number against the configured GCC country codes.
 
     Returns the phone number unchanged if valid. Raises ValidationDomainError
-    otherwise. To verify: full list of GCC country codes NOVA should accept.
+    otherwise. To verify: full list of GCC country codes Nuvyra should accept.
     """
     match = _E164_PATTERN.match(phone)
     if not match:

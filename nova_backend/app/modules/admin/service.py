@@ -272,7 +272,7 @@ class AdminService:
             case AdminAction.CANCEL_BOOKING:
                 bookings = await self._scoped(tenant_id, self.bookings_for)
                 # As the business, not the customer: the customer-facing
-                # cancellation deadline does not bind NOVA support.
+                # cancellation deadline does not bind Nuvyra support.
                 await bookings.cancel(target, reason=reason, by_staff=True)
 
         await self._record(

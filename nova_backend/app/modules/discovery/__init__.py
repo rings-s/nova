@@ -8,7 +8,7 @@ Status          implemented
 This is the only context that is public and cross-tenant, and the two facts are
 the same fact: a customer searching for a salon has not chosen one yet, so
 there is no tenant to scope to and no account to authenticate. Every other
-route in NOVA answers "what may this caller see inside one tenant"; discovery
+route in Nuvyra answers "what may this caller see inside one tenant"; discovery
 answers "which tenant should this customer be looking at at all".
 
 It exists as its own slice rather than as more endpoints on `catalog` because
@@ -20,7 +20,7 @@ Discovery composes catalog through `PublicCatalogService` instead, which is the
 one read path catalog publishes for it.
 
 It owns one aggregate of its own, and that aggregate is why the module is worth
-having: `MarketplaceReferral` is the server-side record that NOVA introduced a
+having: `MarketplaceReferral` is the server-side record that Nuvyra introduced a
 customer to a business. ADR-0008 froze `BookingSource.MARKETPLACE` with no
 writer precisely because that record did not exist, which left every commission
 line accruing 0.00 (ADR-0009). Discovery is its writer.

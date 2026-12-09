@@ -6,6 +6,7 @@ service under a row of `service_categories`, and only an account with
 `users.is_superuser` may add to or change that list, whatever its salon role.
 """
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -26,6 +27,8 @@ async def _account(db_session: AsyncSession, *, is_superuser: bool) -> User:
         full_name="Someone",
         password_hash="not-a-real-hash",
         is_superuser=is_superuser,
+        # Superusers must use two-factor sign-in (ADR-0024).
+        totp_enabled_at=datetime.now(UTC) if is_superuser else None,
     )
     db_session.add(user)
     await db_session.flush()

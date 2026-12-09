@@ -1,11 +1,11 @@
-"""Turns an uploaded file into the images NOVA stores and serves.
+"""Turns an uploaded file into the images Nuvyra stores and serves.
 
 Nothing a client uploads is stored as sent. Every file is decoded with Pillow
 and re-encoded, which does three jobs at once:
 
   - It proves the file is an image. A file that only *claims* to be one (a
     renamed HTML page, a polyglot) fails to decode and is refused; what is
-    stored is always pixels NOVA encoded itself.
+    stored is always pixels Nuvyra encoded itself.
   - It drops metadata. Phone photos carry EXIF, often including the GPS
     position where they were taken — a salon owner's home, not the salon.
   - It sizes the image for the web: a `large` variant for the storefront and a

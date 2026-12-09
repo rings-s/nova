@@ -4,7 +4,7 @@ The branch form fills its names and city from the pin (`GET /catalog/places/
 reverse`), so an owner never types an address. OpenStreetMap's Nominatim is the
 adapter here, the same map data the tiles come from (ADR-0012). It is called by
 the API, never the browser: Nominatim's usage policy wants an identifying
-User-Agent and a request rate NOVA controls, and the browser's CSP stays as it is.
+User-Agent and a request rate Nuvyra controls, and the browser's CSP stays as it is.
 """
 
 import logging
@@ -128,6 +128,6 @@ def build_geocoder(settings: Any) -> ReverseGeocoder:
     return NominatimGeocoder(
         base_url=settings.geocoder_url,
         # Nominatim's policy: say who is asking, and how to reach them.
-        user_agent=f"NOVA/1.0 (+{settings.public_app_url})",
+        user_agent=f"Nuvyra/1.0 (+{settings.public_app_url})",
         timeout_seconds=settings.geocoder_timeout_seconds,
     )

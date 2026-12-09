@@ -1,7 +1,7 @@
 """payment gateway invoice id
 
 `payments.gateway_invoice_id`: the Moyasar invoice (hosted checkout) a payment
-was opened as. A checkout is paid by a Moyasar *payment* whose id NOVA learns
+was opened as. A checkout is paid by a Moyasar *payment* whose id Nuvyra learns
 only when it arrives, so the invoice id is how a `payment_paid` webhook, or a
 payer returning from checkout, finds its way back to the row.
 

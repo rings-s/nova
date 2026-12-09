@@ -367,8 +367,8 @@ class Ticket:
 
 
 #: Human-readable, shouted across a salon floor. Excludes characters that are
-#: ambiguous out loud or on a screen (0/O, 1/I/L), so "NOVA-B8K2" is never
-#: misheard as "NOVA-BAK2".
+#: ambiguous out loud or on a screen (0/O, 1/I/L), so "NV-B8K2" is never
+#: misheard as "NV-BAK2".
 _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 

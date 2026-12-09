@@ -16,7 +16,7 @@ from app.modules.discovery.models import MarketplaceReferral
 class MarketplaceReferralRepository(TenantScopedRepository[MarketplaceReferral]):
     """Referrals for one tenant.
 
-    Tenant-scoped like every other write in NOVA, even though the request that
+    Tenant-scoped like every other write in Nuvyra, even though the request that
     creates a referral arrives with no tenant. The trick is that it does not
     stay that way: by the time there is a row to write, the storefront lookup
     has already identified which business was clicked, and therefore which

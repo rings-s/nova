@@ -1,4 +1,4 @@
-"""Bounded context: ADMIN — the platform console for NOVA administrators.
+"""Bounded context: ADMIN — the platform console for Nuvyra administrators.
 
 Aggregates      AdminAuditEntry
 Tables          admin_audit_log

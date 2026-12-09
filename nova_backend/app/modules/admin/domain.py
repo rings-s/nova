@@ -153,6 +153,28 @@ TABLE_GROUPS: dict[str, str] = {
     "commission_lines": "billing",
     "payouts": "billing",
     "customer_business_first_bookings": "billing",
+    "accounting_settings": "accounting",
+    "ledger_accounts": "accounting",
+    "journal_entries": "accounting",
+    "journal_lines": "accounting",
+    "accounting_period_closes": "accounting",
+    "document_sequences": "accounting",
+    "tax_invoices": "accounting",
+    "tax_invoice_lines": "accounting",
+    "sale_payments": "accounting",
+    "sale_tips": "accounting",
+    "cash_drawer_sessions": "accounting",
+    "cash_drawer_movements": "accounting",
+    "suppliers": "accounting",
+    "expenses": "accounting",
+    "expense_payments": "accounting",
+    "expense_receipts": "accounting",
+    "recurring_expenses": "accounting",
+    "vat_returns": "accounting",
+    "provider_commission_rules": "accounting",
+    "provider_commission_accruals": "accounting",
+    "provider_payouts": "accounting",
+    "provider_payout_items": "accounting",
     "notifications": "notification",
     "domain_events": "platform",
     "idempotency_keys": "platform",
@@ -184,7 +206,23 @@ class AdminAuditKind(StrEnum):
 #: Tables the console never writes to directly. The audit log is the record of
 #: what superusers did; the app role cannot update or delete it either
 #: (migration `d2e3f4a5b6c7`), so a superuser cannot tidy away their own trail.
-READ_ONLY_TABLES = frozenset({"admin_audit_log"})
+#: A salon's journal is append-only for the same kind of reason (`d9e0f1a2b3c4`):
+#: a correction is a reversal entry, never an edit to a posted one.
+READ_ONLY_TABLES = frozenset(
+    {
+        "admin_audit_log",
+        "journal_entries",
+        "journal_lines",
+        "tax_invoices",
+        "tax_invoice_lines",
+        "sale_payments",
+        "sale_tips",
+        "expense_payments",
+        "provider_commission_accruals",
+        "provider_payouts",
+        "provider_payout_items",
+    }
+)
 
 
 def is_editable_table(table: str) -> bool:

@@ -1,7 +1,7 @@
 """admin · DOMAIN layer — module errors.
 
 Each reuses a generic code from docs/15 (`not_found`, `validation_error`,
-`conflict`): the console is for NOVA's own staff, and nothing a client does
+`conflict`): the console is for Nuvyra's own staff, and nothing a client does
 depends on telling these apart from the generic case.
 """
 

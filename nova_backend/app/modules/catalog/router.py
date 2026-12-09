@@ -96,7 +96,7 @@ async def create_business(
 ) -> object:
     """Creates a business (a storefront) in this tenant. Owners and managers.
 
-    Its URL slug comes from the English name and must be unique on NOVA. It is
+    Its URL slug comes from the English name and must be unique on Nuvyra. It is
     listed on the marketplace from the start; hide it with
     `PATCH /catalog/businesses/{business_id}/listing`."""
     business = await service.create_business(**payload.model_dump())
@@ -645,7 +645,7 @@ admin_router = APIRouter(
 async def admin_list_categories(
     service: Annotated[CategoryService, Depends(get_category_service)],
 ) -> list[CategoryAdminOut]:
-    """Every service category, retired ones included. NOVA administrators only."""
+    """Every service category, retired ones included. Nuvyra administrators only."""
     rows = await service.list_categories(include_inactive=True)
     return [CategoryAdminOut.model_validate(row) for row in rows]
 
@@ -662,7 +662,7 @@ async def admin_create_category(
     service: Annotated[CategoryService, Depends(get_category_service)],
 ) -> object:
     """Adds a service category that every salon can file services under.
-    NOVA administrators only.
+    Nuvyra administrators only.
 
     Its slug comes from the English name and never changes (409
     `duplicate_slug` if taken)."""
@@ -683,7 +683,7 @@ async def admin_update_category(
     service: Annotated[CategoryService, Depends(get_category_service)],
 ) -> object:
     """Renames a category, or retires (`is_active: false`) or restores it.
-    NOVA administrators only.
+    Nuvyra administrators only.
 
     A retired category can't be chosen for a new service and leaves the
     marketplace filter; services already filed under it keep it."""

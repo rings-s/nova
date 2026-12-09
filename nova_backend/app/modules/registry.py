@@ -16,6 +16,8 @@ discovery -> catalog, review -> booking/catalog/identity, support -> identity).
 # side effect of registering with Base.metadata so Alembic sees them.
 from app.core import idempotency as _idempotency  # noqa: F401
 from app.db import outbox as _outbox  # noqa: F401
+from app.modules.accounting import models as accounting_models  # noqa: F401
+from app.modules.accounting.router import router as accounting_router
 from app.modules.admin import models as admin_models  # noqa: F401
 from app.modules.admin.router import router as admin_router
 from app.modules.ai_agents.router import marketplace_router as ai_marketplace_router
@@ -41,6 +43,10 @@ from app.modules.identity import models as identity_models  # noqa: F401
 from app.modules.identity.auth_router import router as auth_router
 from app.modules.identity.router import customers_router, memberships_router
 from app.modules.identity.router import router as identity_router
+
+# knowledge (ADR-0020) reads catalog and review through their services.
+from app.modules.knowledge import models as knowledge_models  # noqa: F401
+from app.modules.knowledge.router import router as knowledge_router
 from app.modules.notification import models as notification_models  # noqa: F401
 from app.modules.notification.router import router as notification_router
 from app.modules.payment import models as payment_models  # noqa: F401
@@ -71,6 +77,7 @@ routers = [
     webhook_router,
     notification_router,
     billing_router,
+    accounting_router,
     analytics_router,
     ai_router,
     ai_marketplace_router,
@@ -78,5 +85,6 @@ routers = [
     call_center_router,
     voice_webhook_router,
     support_router,
+    knowledge_router,
     admin_router,
 ]

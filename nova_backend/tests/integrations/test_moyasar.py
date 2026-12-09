@@ -53,7 +53,7 @@ async def test_an_invoice_is_opened_with_the_documented_request() -> None:
     invoice = await _gateway(handler).create_invoice(
         amount_minor=15000,
         currency="SAR",
-        description="NOVA booking ABC",
+        description="Nuvyra booking ABC",
         success_url="https://app.example/bookings?payment=p1",
         back_url="https://app.example/bookings?payment=p1",
         expired_at=datetime(2026, 9, 23, 12, 0, tzinfo=UTC),
@@ -71,7 +71,7 @@ async def test_an_invoice_is_opened_with_the_documented_request() -> None:
     assert body == {
         "amount": 15000,
         "currency": "SAR",
-        "description": "NOVA booking ABC",
+        "description": "Nuvyra booking ABC",
         "success_url": "https://app.example/bookings?payment=p1",
         "back_url": "https://app.example/bookings?payment=p1",
         "expired_at": "2026-09-23T12:00:00+00:00",

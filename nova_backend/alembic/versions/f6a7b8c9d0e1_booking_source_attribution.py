@@ -2,7 +2,7 @@
 
 `BookingSource` described the interface a booking arrived through (`pwa`,
 `staff`, `whatsapp`, `ai_agent`). docs/11 section 4 needs it to describe who
-introduced the customer, because that is what decides whether NOVA may charge
+introduced the customer, because that is what decides whether Nuvyra may charge
 commission. The two are not the same question, and `pwa` in particular spanned
 both answers — it covered the marketplace listing *and* the salon's own booking
 page.
@@ -13,10 +13,10 @@ migration only: the column is already `VARCHAR(32)` with no CHECK constraint
 change. Without it, every pre-existing row fails to load — SQLAlchemy raises
 `LookupError` on a value that is no longer an enum member.
 
-The `pwa` -> `direct_link` mapping is deliberately lossy in NOVA's favour, not
+The `pwa` -> `direct_link` mapping is deliberately lossy in Nuvyra's favour, not
 the salon's. Historical `pwa` rows cannot be split into marketplace and direct
 after the fact; that information was never recorded. `direct_link` bills at 0%,
-so the worst outcome is that NOVA under-charges on bookings it may have
+so the worst outcome is that Nuvyra under-charges on bookings it may have
 introduced. The reverse default would charge salons for customers they already
 had, which docs/11 calls a P1. This is the whole reason the migration exists
 rather than waiting for the billing module: from here forward the distinction is

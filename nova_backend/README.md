@@ -1,4 +1,4 @@
-# NOVA Backend — Code Structure
+# Nuvyra Backend — Code Structure
 
 How this codebase is organised and where to put new code.
 Architecture rationale lives in `docs/02-Backend-FastAPI-DDD-Structure.md`.
@@ -53,19 +53,20 @@ nova_backend/
 │   │   ├── identity/        ✅ Tenant, User, Membership, Customer
 │   │   ├── catalog/         ✅ Business, Location, Service, Provider, BusinessPhoto
 │   │   ├── discovery/       ✅ MarketplaceReferral  ← the only public, cross-tenant slice
-│   │   ├── booking/         ✅ Booking, Schedule, SlotHold  ← reference implementation
+│   │   ├── booking/         ✅ Booking (and multi-service visits, ADR-0023), Schedule, SlotHold  ← reference implementation
 │   │   ├── queue/           ✅ Queue, QueueEntry, Ticket
 │   │   ├── review/          ✅ Review  ← verified 1-5 ratings of completed visits
 │   │   ├── payment/         ✅ Payment, Refund
 │   │   ├── billing/         ✅ Subscription, CommissionLine, Invoice, Payout
+│   │   ├── accounting/      ✅ AccountingSettings, Account, JournalEntry, TaxInvoice, CashDrawerSession, Expense, VatReturn (docs/16)
 │   │   ├── analytics/       ✅ owner reports and Plotly charts (pandas, numpy)  ← owns no tables
 │   │   ├── notification/    ✅ Notification
 │   │   ├── ai_agents/       ✅ PydanticAI agents (calls services, never the DB)
-│   │   ├── call_center/     ✅ PhoneLine, Call  ← Sara answers the phone (ADR-0017, Unifonic)
+│   │   ├── call_center/     ✅ PhoneLine, Call  ← Sara answers the phone (ADR-0017, Telnyx ADR-0025)
 │   │   ├── support/         ✅ FollowUp  ← the inbox behind "someone will get back to you"
 │   │   └── admin/           ✅ AdminAuditEntry  ← superuser console: reads every table, audited
 │   │
-│   ├── integrations/        outbound adapters (Moyasar, WhatsApp, Unifonic Voice) + images.py, storage/ (photos)
+│   ├── integrations/        outbound adapters (Moyasar, Tabby, Tamara, Mailtrap email, Telnyx: WhatsApp + voice) + images.py, storage/ (photos)
 │   └── worker/              outbox dispatcher + scheduled jobs (ARQ)
 │
 ├── alembic/                 migrations
@@ -126,7 +127,7 @@ Rules are field-level validation; the ORM model _is_ the domain object.
 def validate_service_duration(duration_minutes: int) -> int: ...
 ```
 
-**Rich entities** — `booking`, `queue`, `payment`, `billing`.
+**Rich entities** — `booking`, `queue`, `payment`, `billing`, `accounting`.
 These own a state machine, so the entity is defined in `domain.py` independent
 of the ORM, and the repository maps between them.
 
@@ -226,7 +227,7 @@ are in `modules/payment`.
    [Payment Form](https://docs.moyasar.com/guides/card-payments/basic-integration)
    (`moyasar-payment-form`, `Moyasar.init`), bound to that invoice by
    `invoice_id`. The booking page renders it (`MoyasarForm.svelte`), offering
-   mada, Visa, Mastercard and STC Pay. Card details go from the browser straight
+   mada, Visa and Mastercard cards. Card details go from the browser straight
    to Moyasar, and Moyasar refuses a form payment whose amount differs from the
    invoice's. Without the key, `redirect_url`, the invoice's hosted page, is
    the fallback. Apple Pay is not enabled in the form: it needs the domain
@@ -278,41 +279,124 @@ step when the payer returns. To test, pay with Moyasar's
 
 A `live: false` (test-mode) webhook is ignored when `ENV=production`. Refunds
 go through `POST …/payments/{id}/refund` (owners and managers). A refund made
-in Moyasar's dashboard is not synced back to NOVA.
+in Moyasar's dashboard is not synced back to Nuvyra.
 
-## Sara on the phone (Unifonic Voice)
+### Apple Pay
 
-Sara (`call_center_agent`, ADR-0017) answers a business's phone. Unifonic carries the call as
-webhook turns; NOVA's own agent decides what she says. To connect a number:
+Apple Pay is offered in the same Payment Form, on the same invoice, so capture,
+`/sync` and the webhook treat it like a card. Nuvyra's Moyasar account is the
+merchant, so the sheet names Nuvyra, not the salon.
 
-1. Buy a Saudi number in the Unifonic console and give it an **inbound application**.
-2. Set `VOICE_PUBLIC_BASE_URL` to the API's public origin (the tunnel's, locally) and
-   `VOICE_AI_BASE_URL` / `VOICE_AI_MODEL` / `VOICE_AI_API_KEY` to a fast vLLM server (on a
-   GPU; unset, Sara uses the `llm` service). A caller cannot wait for the local
-   CPU model; each turn times out after
-   `VOICE_AI_REQUEST_TIMEOUT_SECONDS` (6). Speech Unifonic recognised with a `confidence` under
-   `VOICE_MIN_SPEECH_CONFIDENCE` (0.3; 0 switches it off) is asked for again and never reaches the
-   model; `nova_voice_unclear_speech_total` counts how often. Check Unifonic's scale on a live
-   account: on 0–100, 0.3 lets everything through. The model and Sara's voice share
-   `VOICE_TURN_BUDGET_SECONDS` (8): keep it under Unifonic's own wait for a reply.
-3. As a superuser, `POST /api/v1/tenants/{tenant_id}/call-center/lines` with `business_id` and
-   `number_e164`. Paste the returned `answer_url` into the inbound application. It is the line's
-   credential: `POST …/lines/{id}/rotate` replaces it.
-4. The business needs a plan with `ai_call_center` (Studio or Chain).
-5. Get the WhatsApp template `call_verification_code` (one parameter, `code`) approved, or Sara
-   cannot verify callers before reading their bookings. Also `booking_received` (`customer_name`,
-   `business_name`, `service_name`, `starts_at`, `ticket_url`): what a caller is sent after Sara
-   books, saying the business will confirm it.
-6. For Sara's own Saudi voice, serve Qwen3-TTS (see below) and set `VOICE_TTS_BASE_URL`.
-   Without it, Unifonic's text-to-speech reads her replies.
-7. For reminder calls, set `UNIFONIC_VOICE_API_KEY`. The worker rings customers with
-   `voice_consent` about confirmed bookings 2–24 hours ahead, 10:00–21:00 local time.
+1. In the Moyasar dashboard (Settings > Apple Pay), add each domain the web app
+   is served from and download its domain association file.
+2. Put the file's contents in `APPLE_PAY_DOMAIN_ASSOCIATION` (infra/.env). The
+   web app serves it at `/.well-known/apple-developer-merchantid-domain-association`;
+   check that the URL answers over HTTPS on the public host, then press Verify
+   in the dashboard.
+3. Set `MOYASAR_APPLE_PAY_LABEL=Nuvyra` and recreate `backend`, `worker` and
+   `frontend`.
+4. Test in Safari on a Mac or iPhone with a card in Wallet. In test mode,
+   Moyasar accepts Apple Pay without charging it. The button appears only in
+   browsers that support Apple Pay; everywhere else the form shows cards only.
+
+Apple Pay needs HTTPS: it never appears on `http://localhost`. Use the tunnel
+(`make tunnel`) to try it locally.
+
+### Tabby and Tamara (instalments)
+
+ADR-0022. Both split the **full price** of a booking into instalments, on
+Nuvyra's own merchant accounts like Moyasar, so payouts, commission and the
+books need nothing new. The booking page offers each one only when
+`GET …/payments/options` says it is available (keys set, amount within the
+`*_MIN_AMOUNT`…`*_MAX_AMOUNT` range).
+
+**Tabby** (docs.tabby.ai). There is one host for test and live
+(`https://api.tabby.sa` for Saudi merchants); a `sk_test_…` key makes test
+sessions.
+
+1. Set `TABBY_SECRET_KEY` and `TABBY_MERCHANT_CODE`, both from Tabby's
+   integration manager.
+2. Choose a long random `TABBY_WEBHOOK_SECRET` and register the webhook with
+   Tabby: `POST https://api.tabby.sa/api/v1/webhooks` with headers
+   `Authorization: Bearer <secret key>` and `X-Merchant-Code: <code>`, and the
+   body `{"url": "<public API>/api/v1/webhooks/tabby", "header": {"title":
+   "X-Nuvyra-Webhook-Secret", "value": "<TABBY_WEBHOOK_SECRET>"}}`. Register
+   it again with the live key at go-live.
+
+**Tamara** (docs.tamara.co). The sandbox is `https://api-sandbox.tamara.co`,
+the default; set `TAMARA_BASE_URL=https://api.tamara.co` for live.
+
+1. Set `TAMARA_API_TOKEN` and `TAMARA_NOTIFICATION_TOKEN` from the Partners
+   Portal.
+2. In the Portal (Settings > Webhooks), add `<public API>/api/v1/webhooks/tamara`
+   for Order events, with at least *Approved*.
+
+In both cases the customer comes back to `/bookings?payment=<id>`, which calls
+`/sync`. That reads the provider's order back, authorises it (Tamara),
+captures it, and confirms the booking. The webhook does the same if the
+customer never returns. Before go-live, confirm with each provider that
+capture is manual on the account and what the real amount limits are, and with
+Tabby that SAR is enabled for the merchant code.
+
+## Telnyx (WhatsApp and phone calls)
+
+One Telnyx account carries every WhatsApp message and Sara's calls (ADR-0025), through the
+official SDK (`telnyx[webhooks]`, `app/integrations/telnyx.py`). Put the values in `infra/.env`
+(git-ignored), never in `infra/.env.example`, and recreate `backend` and `worker`.
+
+1. **Keys** (Mission Control → Keys & Credentials): `TELNYX_API_KEY`, and the account's
+   **Public Key** as `TELNYX_PUBLIC_KEY`. Every Telnyx webhook is checked against it (Ed25519,
+   five-minute window); without it every webhook is refused.
+2. **WhatsApp**: link a WhatsApp Business Account to a Telnyx number and set
+   `TELNYX_WHATSAPP_NUMBER` (E.164). `TELNYX_MESSAGING_PROFILE_ID` is needed only when that number
+   is not SMS-enabled. Have Meta approve, in Arabic (`ar`) and English (`en`), every template the
+   app sends: the `MessageTemplate` names in `app/modules/notification/domain.py`, plus
+   `phone_verification` (`token`) and `call_verification_code` (`code`). Body variables are filled
+   in the sorted order of their keys (`{{1}}` is the alphabetically first). Approve the two code
+   templates as UTILITY: an AUTHENTICATION template also needs a copy-code button parameter, which
+   the adapter does not send.
+3. A send carries `Idempotency-Key: notification-{id}-{attempt}`, so an outbox retry after a crash
+   does not message a customer twice. Delivery receipts (`message.finalized`) are not read yet.
+
+## Sara on the phone (Telnyx Call Control)
+
+Sara (`call_center_agent`, ADR-0017) answers a business's phone. Telnyx carries the call
+(ADR-0025): it sends events (rang, answered, the caller's transcribed words, keys, hung up), and
+Nuvyra answers each with a command. Nuvyra's own agent decides what she says. To connect a number:
+
+1. Do the Telnyx steps above. Buy a Saudi number in Mission Control.
+2. Set `VOICE_PUBLIC_BASE_URL` to the API's public HTTPS origin (the tunnel's, locally): Telnyx
+   sends each call's events there and fetches Sara's audio from it. Set `VOICE_AI_BASE_URL` /
+   `VOICE_AI_MODEL` / `VOICE_AI_API_KEY` to a fast vLLM server (on a GPU; unset, Sara uses the
+   `llm` service). A caller cannot wait for the local CPU model; each turn times out after
+   `VOICE_AI_REQUEST_TIMEOUT_SECONDS` (6), and the model and Sara's voice share
+   `VOICE_TURN_BUDGET_SECONDS` (8).
+3. Speech-to-text runs at Telnyx: `TELNYX_TRANSCRIPTION_ENGINE` is `Google` (default, final
+   results only), `Humain` (a Saudi engine for Gulf Arabic) or `Telnyx` (Whisper). Try each on
+   real Saudi callers. A transcript with a `confidence` under `VOICE_MIN_SPEECH_CONFIDENCE`
+   (0.3, on Telnyx's 0–1 scale; 0 switches it off) is asked for again and never reaches the
+   model; `nova_voice_unclear_speech_total` counts how often.
+4. As a superuser, `POST /api/v1/tenants/{tenant_id}/call-center/lines` with `business_id` and
+   `number_e164`. Create a **Call Control Application** for the number, set its webhook URL
+   (API v2, POST) to the returned `answer_url`, and assign the number to it. The URL is the
+   line's credential, on top of Telnyx's signature: `POST …/lines/{id}/rotate` replaces it.
+5. The business needs a plan with `ai_call_center` (Studio or Chain).
+6. The WhatsApp templates `call_verification_code` (one parameter, `code`) and `booking_received`
+   (`business_name`, `customer_name`, `service_name`, `starts_at`, `ticket_url`) must be approved,
+   or Sara cannot verify callers before reading their bookings, or tell them what she booked.
+7. For Sara's own Saudi voice, serve Qwen3-TTS (see below) and set `VOICE_TTS_BASE_URL`. Telnyx
+   plays each clip (`gather_using_audio`). Without it, or when a clip is not ready in time, or for
+   English, Telnyx's own voice reads her replies: `TELNYX_VOICE_AR` (`Humain.sara-ar`, native
+   Saudi dialect) and `TELNYX_VOICE_EN` (`Humain.sara-en`).
+8. For reminder calls, set `TELNYX_CALL_CONTROL_APP_ID` to the Call Control Application they are
+   dialled through. The worker rings customers with `voice_consent` about confirmed bookings 2–24
+   hours ahead, 10:00–21:00 local time, from the business's own line.
 
 ### Sara's voice: Qwen3-TTS
 
 Qwen3-TTS has no Arabic of its own, so the model is the Saudi fine-tune
 [`vadimbelsky/qwen3-TTS-KSA`](https://huggingface.co/vadimbelsky/qwen3-TTS-KSA) (Apache-2.0, one
-voice, `ksa_speaker`). NOVA calls any OpenAI-compatible `POST /v1/audio/speech` server; its own is
+voice, `ksa_speaker`). Nuvyra calls any OpenAI-compatible `POST /v1/audio/speech` server; its own is
 the compose `tts` service (`infra/tts`, ADR-0018), a small FastAPI app around the model's `qwen-tts`
 package. Neither vLLM, which serves the text model, nor llama.cpp before it can serve this
 checkpoint.
@@ -324,22 +408,42 @@ docker compose -f infra/docker-compose.yml -f infra/docker-compose.gpu.yml \
 
 Then set `VOICE_TTS_BASE_URL=http://tts:8091/v1` and recreate `backend` and `worker`. The first
 start downloads the weights (about 4.5 GB) into the `tts_models` volume. The model speaks at
-24 kHz; the service resamples every clip to the `sample_rate` NOVA asks for (8000 Hz, the phone
+24 kHz; the service resamples every clip to the `sample_rate` Nuvyra asks for (8000 Hz, the phone
 line's, `VOICE_TTS_SAMPLE_RATE`) and returns mono 16-bit PCM WAV. It generates one clip at a time.
 Setting `VOICE_TTS_API_KEY` makes the service require it too. Without the GPU override, build it
 for CPU with `TTS_TORCH_INDEX=https://download.pytorch.org/whl/cpu`: that works for listening to it,
-but a CPU is far slower than `VOICE_TTS_TIMEOUT_SECONDS` allows, so on a call Unifonic's voice would
+but a CPU is far slower than `VOICE_TTS_TIMEOUT_SECONDS` allows, so on a call Telnyx's voice would
 read nearly every reply.
 
 Listen to the [demo](https://huggingface.co/spaces/vadimbelsky/saudi-tts-demo) before going live:
 the authors call the model not production-ready, and whether `ksa_speaker` is a woman's voice, as
 Sara's should be, is unconfirmed.
 
-Unifonic's documentation is behind a login, so check these on a live account before go-live: the
-inbound request's field names and the recognised-speech field (`_SPEECH_FIELDS` in
-`app/integrations/voice/unifonic.py`), the outbound `POST /calls` endpoint and its auth, and how
-long Unifonic waits for a webhook reply, and whether `play` accepts an audio URL (Sara's own voice
-depends on it).
+The Telnyx adapters follow the SDK's generated types and are tested against them with a mocked
+transport (`tests/integrations/test_telnyx.py`), but have not run on a live account. Check before
+go-live: Arabic recognition per engine on real calls, the keypad's 60 s wait, and the Call
+Control Application's webhook timeout (events are answered at once either way).
+
+## Accounting (a salon's own books)
+
+`app/modules/accounting`, designed in docs/16 (ADR-0021). The files beside the
+standard ones:
+
+| File | What it holds |
+| --- | --- |
+| `chart.py` | The standard chart of accounts, seeded at setup (pure) |
+| `posting.py` | Every posting rule: a fact in, balanced lines out (pure) |
+| `reports.py` | Trial balance, P&L, balance sheet, cash flow, ledger, CSV (pure) |
+| `invoicing.py` | Tax invoices, credit notes, tenders, the cash drawer (pure) |
+| `zatca.py` | ZATCA Phase 1 QR, hash chain, numbering (pure) |
+| `expenses.py`, `vat.py`, `commissions.py` | Expenses and input VAT, the VAT return, provider commission (pure) |
+| `service.py` | Setup, the chart, `post` (every entry goes through it), periods |
+| `automatic_service.py` | What payments, payouts and Nuvyra's invoices post |
+| `sales_service.py` | Checkout, walk-in sales, payments, credit notes, the drawer |
+| `expense_service.py`, `vat_service.py`, `commission_service.py`, `report_service.py` | The rest of the use cases |
+
+Set a business up with `POST /api/v1/tenants/{tenant}/accounting/businesses/{business}/setup`
+(or in the web app, Accounting). Until then nothing is posted for it.
 
 ## AI agents (local models)
 
@@ -446,10 +550,12 @@ never fails the request, and the rest of the app is unaffected.
 
 - **Turn limit.** `AI_MAX_CONCURRENT_TURNS` (default 1) turns run at once per API
   process and each caller gets one at a time; a further turn waits
-  `AI_QUEUE_WAIT_SECONDS` (default 15), then gets `429 ai_busy`. Set the first to
+  `AI_QUEUE_WAIT_SECONDS` (default 15), then gets `429 ai_busy`. A turn whose client
+  disconnects (a reload, a new conversation) is cancelled and frees its slot
+  (`app/core/disconnect.py`). Set the first to
   the server's: the `llm` service with `LLM_PARALLEL=N` runs N sequences at a time. With several API replicas, divide the slots among them.
 - **Metrics.** `/metrics` (with `METRICS_TOKEN` set) carries
-  `nova_ai_turns_total{agent,outcome}` (ok, handoff, degraded, busy),
+  `nova_ai_turns_total{agent,outcome}` (ok, handoff, degraded, busy, abandoned),
   `nova_ai_turn_duration_seconds`, `nova_ai_tool_calls_total{tool,outcome}` and
   `nova_ai_injection_total`, and `nova_ai_output_retries_total{agent,reason}`: replies sent back to
   the model as JSON, in the wrong language or with a figure no tool returned. A rising degraded or handoff rate means the model

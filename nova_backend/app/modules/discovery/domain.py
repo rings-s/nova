@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from app.core.exceptions import ValidationDomainError
 
-#: How long a marketplace click keeps attributing bookings to NOVA.
+#: How long a marketplace click keeps attributing bookings to Nuvyra.
 #: docs/11 section 3 rule 4: "a marketplace click attributes for 30 days. A
 #: booking outside the window with no prior marketplace touch is direct."
 REFERRAL_WINDOW_DAYS = 30
@@ -155,7 +155,7 @@ def parse_bbox(raw: str) -> BoundingBox:
     which is what the repository unpacks — this is the one place the two meet.
 
     A box that crosses the antimeridian (west greater than east) is refused, not
-    guessed at. No branch NOVA serves is anywhere near 180°, and reading it as
+    guessed at. No branch Nuvyra serves is anywhere near 180°, and reading it as
     an empty box would look to a customer like "no salons here".
     """
     parts = [part.strip() for part in raw.split(",")]
@@ -286,7 +286,7 @@ def is_referral_live(*, expires_at: datetime, now: datetime | None = None) -> bo
 
     Compared inclusively at neither end: a referral that expires exactly now is
     over. The direction is chosen the way ADR-0008 chooses every ambiguous
-    case — against NOVA and in the salon's favour, because charging a salon for
+    case — against Nuvyra and in the salon's favour, because charging a salon for
     a customer it already had is the P1 that docs/11 section 3 names, and
     failing to charge for one we did introduce is merely lost revenue.
     """

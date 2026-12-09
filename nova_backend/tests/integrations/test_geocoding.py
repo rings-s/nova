@@ -35,7 +35,7 @@ async def test_both_languages_come_back_together(monkeypatch):
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["user-agent"].startswith("NOVA/")
+        assert request.headers["user-agent"].startswith("Nuvyra/")
         return httpx.Response(200, json=answers[request.url.params["accept-language"]])
 
     transport = httpx.MockTransport(handler)
@@ -43,7 +43,7 @@ async def test_both_languages_come_back_together(monkeypatch):
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda **kwargs: real_client(transport=transport, **kwargs)
     )
-    geocoder = NominatimGeocoder(base_url="https://nominatim.test", user_agent="NOVA/1.0 (+t)")
+    geocoder = NominatimGeocoder(base_url="https://nominatim.test", user_agent="Nuvyra/1.0 (+t)")
 
     place = await geocoder.reverse(latitude=24.69, longitude=46.68)
 
@@ -57,7 +57,7 @@ async def test_a_failed_lookup_is_a_retryable_503(monkeypatch):
     monkeypatch.setattr(
         httpx, "AsyncClient", lambda **kwargs: real_client(transport=transport, **kwargs)
     )
-    geocoder = NominatimGeocoder(base_url="https://nominatim.test", user_agent="NOVA/1.0 (+t)")
+    geocoder = NominatimGeocoder(base_url="https://nominatim.test", user_agent="Nuvyra/1.0 (+t)")
 
     with pytest.raises(GeocodingUnavailableError) as raised:
         await geocoder.reverse(latitude=24.69, longitude=46.68)

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# NOVA backend image.
+# Nuvyra backend image.
 #
 # Two targets from one file, sharing one dependency layer:
 #
