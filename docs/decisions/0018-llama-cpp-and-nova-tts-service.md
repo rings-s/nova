@@ -1,4 +1,4 @@
-# 0018 — llama.cpp Serves the Text Model; NOVA's Own Service Serves Sara's Voice
+# 0018 — llama.cpp Serves the Text Model; Nuvyra's Own Service Serves Sara's Voice
 
 ## Status
 
@@ -80,7 +80,8 @@ changes only in configuration (`VOICE_TTS_BASE_URL=http://tts:8091/v1`). Specifi
   a mono PCM WAV at the rate it asked for (`wav_problem`). So the service resamples to the request's
   `sample_rate` (1:3 for 8000 Hz, `scipy.signal.resample_poly`) and writes 16-bit PCM.
 - **Concurrency:** one clip at a time. Concurrent clips on one GPU only make each caller wait
-  longer, and the backend already sends a slow reply to Unifonic's own voice.
+  longer, and the backend already sends a slow reply to the carrier's own voice (Unifonic's then,
+  Telnyx's since ADR-0025).
 - **Image:** `qwen-tts` is installed without its gradio dependency, which is for its demo app. The
   image runs as a non-root user and is built for CUDA by default (`TTS_TORCH_INDEX` builds a CPU
   one for development).
@@ -94,7 +95,7 @@ changes only in configuration (`VOICE_TTS_BASE_URL=http://tts:8091/v1`). Specifi
   were removed: `AI_PROVIDER` and `VOICE_AI_PROVIDER` accept only `llamacpp`. `tts` stays
   behind `--profile tts`.
 - **CPU speed:** the CPU build of `tts` runs on CPU, but far slower than a phone turn allows, so on a
-  CPU Unifonic reads Sara's replies.
+  CPU the carrier's voice (Telnyx's since ADR-0025) reads Sara's replies.
 - **Unverified latencies:** neither service's latency has been measured on a GPU; the development
   machine has none. Before go-live, measure:
   - a chat turn, against `AI_REQUEST_TIMEOUT_SECONDS`;

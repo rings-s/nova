@@ -27,14 +27,14 @@ marketplace · direct_link · whatsapp · walk_in · reception · ai_agent
 ```
 
 `app/modules/booking/domain.py` implemented `docs/06`'s set. That is the older definition, and
-it cannot express the only question the commercial model asks. NOVA's entire pricing model
+it cannot express the only question the commercial model asks. Nuvyra's entire pricing model
 (`docs/11` §1) is:
 
 ```text
 Monthly bill = subscription + (35% × new-marketplace-client bookings) + (2.5% × prepaid) + VAT
 ```
 
-Everything turns on whether NOVA introduced the customer or the salon already had them. `pwa`
+Everything turns on whether Nuvyra introduced the customer or the salon already had them. `pwa`
 cannot answer it: the same PWA serves the marketplace listing _and_ the salon's own booking
 page, which are the two sides of the question. A `pwa` row is not an imprecise answer, it is no
 answer, and no amount of later analysis recovers it — nothing anywhere in the row records which
@@ -82,7 +82,7 @@ established: take from the request only what the request is entitled to assert.
 `MARKETPLACE` therefore has no writer yet, which is correct and temporary. It has to be derived
 server-side from a marketplace attribution record — the 30-day click window in `docs/11` §3 rule
 4 — and that needs the public discovery surface, which does not exist. Until it does, the field
-records honestly that NOVA cannot demonstrate it introduced the customer.
+records honestly that Nuvyra cannot demonstrate it introduced the customer.
 
 ### Uncertainty resolves in the salon's favour, always
 
@@ -91,7 +91,7 @@ Every default here leans the same way. `docs/11` §3 states the rule that must n
 > A customer is charged as "new" exactly once, per business, forever. Any bug that re-charges an
 > existing customer is a P1.
 
-Defaulting to `DIRECT_LINK` means NOVA under-charges when it cannot tell. The opposite default
+Defaulting to `DIRECT_LINK` means Nuvyra under-charges when it cannot tell. The opposite default
 would charge a salon for a customer it already had. The first is lost revenue; the second is the
 P1.
 

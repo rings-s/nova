@@ -1,7 +1,7 @@
 ---
 title: AI Agents and PydanticAI
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: ai
 status: design
 tags: [ai, pydanticai, local-llm, ollama, lm-studio, rtx-5090]
@@ -9,7 +9,7 @@ tags: [ai, pydanticai, local-llm, ollama, lm-studio, rtx-5090]
 
 # AI Agents & PydanticAI Architecture
 
-> [!danger] The Golden Rule of NOVA AI
+> [!danger] The Golden Rule of Nuvyra AI
 > **AI Agents are NOT allowed to write directly to the database.**
 > Agents interact with the system exclusively by calling **Application Service tools** which enforce domain rules and validation.
 
@@ -120,7 +120,8 @@ Phone calls are exempt.
   customer presses "Yes, book it" on it (the request's `confirm_hold_token`), book it with
   `book_held_slot`, returning the QR ticket in `tickets`
   (ADR-0015). Offers live server-side with their hold tokens; the model never sees a token or
-  a QR payload. Businesses check tickets in at `/app/check-in`.
+  a QR payload. Businesses check tickets in at `/app/check-in`. Agents book one service at a
+  time; a multi-service visit (ADR-0023) is booked from the booking page.
 - `GET /ai/agents` reports `inference_available` (cached for 15 s). Clients hide the assistant, or
   show an offline state, instead of offering a chat that could only hand off.
 

@@ -1,7 +1,7 @@
 ---
 title: Architecture System Overview
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: architecture
 status: design
 tags: [architecture, c4, system-design, cloudflare]
@@ -10,7 +10,7 @@ tags: [architecture, c4, system-design, cloudflare]
 # Architecture System Overview
 
 > [!info] C4 Level 1 & 2 Context
-> NOVA operates on a **Local-First Server** architecture exposed securely to the internet. The core application is a FastAPI monolith structured via Domain-Driven Design (DDD), augmented by local PydanticAI agents.
+> Nuvyra operates on a **Local-First Server** architecture exposed securely to the internet. The core application is a FastAPI monolith structured via Domain-Driven Design (DDD), augmented by local PydanticAI agents.
 
 ## System Components
 
@@ -38,7 +38,7 @@ graph TD
         CF[Cloudflare Tunnel / WAF]
     end
 
-    subgraph Local NOVA Server [Threadripper + RTX 5090]
+    subgraph Local Nuvyra Server [Threadripper + RTX 5090]
         API[FastAPI DDD Backend]
         AI[PydanticAI Agents / Ollama]
         PG[(PostgreSQL)]

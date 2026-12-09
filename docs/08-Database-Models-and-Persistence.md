@@ -1,7 +1,7 @@
 ---
 title: Database Models and Persistence
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: database
 status: design
 tags: [database, postgresql, sqlalchemy, persistence, ddd]
@@ -14,7 +14,7 @@ related_code:
 # Database Models and Persistence
 
 > [!important] Purpose
-> This document defines the PostgreSQL persistence layer for NOVA Beauty.
+> This document defines the PostgreSQL persistence layer for Nuvyra Beauty.
 >
 > SQLAlchemy models are infrastructure models. They are not the domain model and not the API schema. The domain remains the source of business truth.
 
@@ -559,7 +559,7 @@ Rules:
 > [!note] Implemented differences
 > Checkout is a Moyasar invoice. `payments.gateway_invoice_id` links the row to it, unique where set
 > (`uq_payments_gateway_invoice_id`, migration `d6e7f8a9b0c1`), because a `payment_paid` webhook
-> names the invoice before NOVA has seen the payment id. `gateway_payment_id` is filled in once
+> names the invoice before Nuvyra has seen the payment id. `gateway_payment_id` is filled in once
 > paid. Refunds are rows in `payment_refunds`.
 
 ---
@@ -643,9 +643,9 @@ class BusinessPhoto(Base, UUIDPKMixin, TimestampMixin, TenantOwnedMixin):
 
 Rules:
 
-- The files are `{storage_prefix}/{large|thumb}.webp` in the image store (`MEDIA_ROOT`). NOVA
+- The files are `{storage_prefix}/{large|thumb}.webp` in the image store (`MEDIA_ROOT`). Nuvyra
   generates the keys, and `LocalImageStore` refuses any other shape.
-- Only NOVA-re-encoded WebP is stored (`app/integrations/images.py`). EXIF data is dropped.
+- Only Nuvyra-re-encoded WebP is stored (`app/integrations/images.py`). EXIF data is dropped.
 - Files are written before the row and deleted after it, so a row never points at a missing file.
 - RLS has two policies: the forced `tenant_isolation`, and a SELECT-only `public_discovery` that
   matches photos of live, active, listed businesses (migration `c5d6e7f8a9b0`).
@@ -745,7 +745,7 @@ Rules:
 
 ## 18. Indexing Strategy
 
-Use indexes for the most common NOVA Beauty queries:
+Use indexes for the most common Nuvyra Beauty queries:
 
 ```text
 Tenant + business lookup
@@ -788,7 +788,7 @@ alembic revision -m "create_webhook_events_table"
 
 ## 21. Backup and Recovery Rules
 
-Because NOVA runs on local infrastructure:
+Because Nuvyra runs on local infrastructure:
 
 - PostgreSQL must be backed up daily.
 - Use `pg_dump` for logical backups and/or WAL archiving for point-in-time recovery.

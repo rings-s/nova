@@ -1,7 +1,7 @@
 ---
 title: AI Agent Catalog
 created: 2026-08-14
-project: NOVA
+project: Nuvyra
 type: ai
 status: design
 tags: [ai, agents, pydanticai, tools, guardrails]
@@ -15,7 +15,7 @@ related_code:
 # AI Agent Catalog
 
 > [!important] Goal
-> Define every AI agent NOVA runs, the one job it exists to do, the tools it may call, and the line it may not cross.
+> Define every AI agent Nuvyra runs, the one job it exists to do, the tools it may call, and the line it may not cross.
 
 Framework, model routing, and infrastructure are defined in [[04-AI-Agents-and-PydanticAI]].
 This document is the roster.

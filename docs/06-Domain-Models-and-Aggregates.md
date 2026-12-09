@@ -1,7 +1,7 @@
 ---
 title: Domain Models and Aggregates
 created: 2026-08-11
-project: NOVA
+project: Nuvyra
 type: domain
 status: design
 tags: [domain, ddd, models, aggregates, beauty]
@@ -14,7 +14,7 @@ related_code:
 # Domain Models and Aggregates
 
 > [!important] Purpose
-> This document defines the core domain models for NOVA Beauty.
+> This document defines the core domain models for Nuvyra Beauty.
 >
 > These models represent the business truth of the system. FastAPI, SQLAlchemy, PydanticAI, the image store, and Cloudflare are infrastructure concerns and must not dictate the domain model.
 
@@ -148,7 +148,7 @@ class BookingStatus(StrEnum):
 
 
 class BookingSource(StrEnum):
-    MARKETPLACE = "marketplace"       # NOVA discovery, search, or listing
+    MARKETPLACE = "marketplace"       # Nuvyra discovery, search, or listing
     DIRECT_LINK = "direct_link"       # the business's own booking page
     WHATSAPP = "whatsapp"             # the business's WhatsApp number
     WALK_IN = "walk_in"               # queue ticket at the counter
@@ -400,7 +400,7 @@ class Payment:
 - Walk-ins and appointments may share the same provider timeline.
 - Queue ordering must be deterministic.
 - Ticket QR payloads must contain only secure identifiers and signatures.
-- Photo files must be stored in the image store, not in PostgreSQL; only NOVA-re-encoded images are stored.
+- Photo files must be stored in the image store, not in PostgreSQL; only Nuvyra-re-encoded images are stored.
 - A review rates exactly one completed booking, by that booking's customer, once.
 
 ## 9. Domain Exceptions

@@ -1,7 +1,7 @@
 ---
 title: Business Agents and Analytics
 created: 2026-09-14
-project: NOVA
+project: Nuvyra
 type: ai
 status: current
 tags: [ai, agents, pydanticai, analytics, pandas, numpy, plotly, charts]
@@ -20,7 +20,7 @@ related_code:
 > [!important] Goal
 > Give every salon five AI staff members. A receptionist and a customer-service agent face its
 > customers. An accountant, an analyst and a business manager face its owner. Every number and
-> chart they show comes from NOVA's own data, computed with pandas and numpy and drawn with Plotly,
+> chart they show comes from Nuvyra's own data, computed with pandas and numpy and drawn with Plotly,
 > never from the model's memory.
 
 > [!info] Status
@@ -48,11 +48,11 @@ related_code:
 Three decisions frame everything below. Each was put to the product owner and answered on
 2026-09-14.
 
-| Question                                                   | Decision                                                                                                                                  |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Who do the accountant, analyst and business manager serve? | Each salon's own staff: tenant-scoped, staff-only, one business at a time. Analytics across tenants for NOVA's operators is out of scope. |
-| How do the new agents relate to the docs/10 roster?        | They replace it. The old agent names keep working as aliases.                                                                             |
-| What may the business manager do?                          | Advise only. It records proposed actions, and staff apply them through the normal endpoints.                                              |
+| Question                                                   | Decision                                                                                                                                    |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who do the accountant, analyst and business manager serve? | Each salon's own staff: tenant-scoped, staff-only, one business at a time. Analytics across tenants for Nuvyra's operators is out of scope. |
+| How do the new agents relate to the docs/10 roster?        | They replace it. The old agent names keep working as aliases.                                                                               |
+| What may the business manager do?                          | Advise only. It records proposed actions, and staff apply them through the normal endpoints.                                                |
 
 ---
 
@@ -67,8 +67,10 @@ Three decisions frame everything below. Each was put to the product owner and an
 | `analyst_agent`          | staff                | Answer a question about the business's numbers with metrics and charts.    | `ai_insights_agent`, Studio and Chain | reasoning | `insights_agent`               |
 | `business_manager_agent` | staff                | Turn the numbers into at most five proposed actions.                       | `ai_insights_agent`, Studio and Chain | reasoning | —                              |
 | `call_center_agent`      | callers (phone)      | Answer the business's phone: book, queue, or the caller's own booking.     | `ai_call_center`, Studio and Chain    | voice     | `sara`                         |
+| `front_desk_agent`       | staff, any member    | Say what today looks like at the front desk: who's next, gaps, the line.   | every plan                            | routing   | `shift_lead`                   |
+| `catalog_coach_agent`    | staff                | Make the listing complete and every service bookable: at most five fixes.  | every plan                            | reasoning | —                              |
 
-`retention_agent` stays unavailable. It sends campaigns, and NOVA has no approved-campaign sender
+`retention_agent` stays unavailable. It sends campaigns, and Nuvyra has no approved-campaign sender
 yet (docs/10 §7).
 
 Rules:
@@ -344,7 +346,7 @@ person needs.
 
 ### 4.3 Accountant
 
-**Goal:** explain what the business earned, collected, was paid out, and was charged by NOVA,
+**Goal:** explain what the business earned, collected, was paid out, and was charged by Nuvyra,
 reconciled to the fils.
 
 - **Audience:** staff only, and `business_id` is required.
@@ -358,7 +360,18 @@ reconciled to the fils.
 | `explain_commission_line(line_id)`                        | `BillingService.explain_commission_line` | no     |
 | `get_plan_comparison()`                                   | `BillingService.plan_comparison`         | no     |
 | `render_chart(chart_id, date_from, date_to, granularity)` | `AnalyticsService.chart`                 | no     |
+| `get_profit_and_loss(date_from, date_to)`                 | `ReportService.profit_and_loss`          | no     |
+| `get_balance_sheet(as_of)`                                | `ReportService.balance_sheet`            | no     |
+| `get_cash_position()`                                     | `ReportService.trial_balance`            | no     |
+| `get_vat_return(period_start)`                            | `VatService.preview`                     | no     |
+| `get_expenses_by_category(date_from, date_to)`            | `ExpenseService.by_category`             | no     |
+| `get_sales_summary(date_from, date_to)`                   | `SalesService.sales_summary`             | no     |
+| `get_provider_commissions(date_from, date_to)`            | `CommissionService.totals`               | no     |
 
+- **The books** (added 2026-12-02, docs/16): the last seven read the business's own ledger
+  (`accounting`). A business that has not set its books up answers `books: not_set_up`, and the
+  accountant answers from the financial summary. It never posts: an expense the owner describes
+  becomes a `suggested_action`.
 - **Charts:** `revenue_trend`, `source_mix`, `payouts_breakdown`, `nova_charges`,
   `commission_by_class`.
 - **Guardrails:**
@@ -412,7 +425,7 @@ reason and the metric behind it. Advise only.
   `revenue_by_provider`, `revenue_by_location`, `new_vs_returning`, `peak_hours`,
   `provider_utilization`, `bookings_forecast`, `queue_wait_times`.
 - **Guardrails:**
-  - No tool writes. `propose_action` records a proposal, and nothing in NOVA executes it (§8).
+  - No tool writes. `propose_action` records a proposal, and nothing in Nuvyra executes it (§8).
   - Action kinds come from a fixed list, each mapped to the endpoint a person would use. Any other
     kind is refused.
   - A `target_id` must resolve inside the tenant, to a provider, service or location of this
@@ -424,7 +437,8 @@ reason and the metric behind it. Advise only.
 **Goal:** answer the business's phone, booking, queueing, or telling the caller about their own
 booking, in spoken Saudi Arabic (or English, if the caller uses it).
 
-- **Reached only by phone.** `call_center` runs each call as Unifonic webhook turns and calls
+- **Reached only by phone.** `call_center` runs each call on Telnyx Call Control (ADR-0025): the
+  caller's transcribed words and keys arrive as events, and each turn calls
   `AiChatService.chat(voice=True)`. The chat routes refuse `call_center_agent` (`voice_only`), and the
   voice path refuses every other agent.
 - **Model:** her own, `VOICE_AI_*` (`build_voice_inference_engine`): one fast model, a 6-second turn.
@@ -454,6 +468,48 @@ booking, in spoken Saudi Arabic (or English, if the caller uses it).
     words), when the WhatsApp code cannot be sent, when a cancellation by keypad is refused, and at
     the turn cap. The call is logged as `callback_requested`.
 
+### 4.7 Shift Lead (front desk)
+
+**Goal:** tell whoever is at the front desk what today looks like and what needs them now: who is
+next, where the free gaps are, and how long the walk-in line is. Read only.
+
+- **Audience:** any member of the business, `business_id` required. It is the one staff agent with
+  no `required_permission`: its tools read only what the `require_staff` routes already show
+  every member (the provider calendar, `GET /bookings/calendar/{provider_id}`, and the queue
+  board). It names no customer: the tools return no names or ids, and the desk has the board.
+- Customers reach `customer_service_agent` from "Get help" on each booking in My bookings, and the
+  receptionist points them there for a question about an existing booking or payment.
+
+| Tool                                 | Service call                                                                     | Write? |
+| ------------------------------------ | -------------------------------------------------------------------------------- | ------ |
+| `list_branches()`                    | `CatalogService.list_locations`                                                  | no     |
+| `get_day_schedule(location_id, day)` | `BookingService.list_for_provider` and `free_time` (`booking.domain.free_spans`) | no     |
+| `get_queue_board(location_id)`       | `QueueService.list_queues` and `list_board`                                      | no     |
+
+- Free gaps are computed by the server from the same rows as availability (weekly hours, the
+  day's exception, bookings and live holds), never by the model. A gap shorter than 15 minutes is
+  left out.
+
+### 4.8 Catalog Coach
+
+**Goal:** find what keeps services unbookable or the listing incomplete, and propose at most five
+fixes. Advise only, like the business manager.
+
+- **Audience:** staff with `manage_catalog` (owner, manager), every plan, `business_id` required.
+
+| Tool                                                        | Service call                                                                                                 | Write? |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------ |
+| `list_listing_gaps()`                                       | `CatalogService` (business, branches, services, assignments, photos), `BookingService.get_provider_schedule` | no     |
+| `propose_action(kind, title, rationale, metric, target_id)` | records a `ProposedAction` in `TurnArtifacts`                                                                | no     |
+
+- **Gaps** (each is a metric a proposal cites): `unbookable_services` (no assigned provider, or
+  none with working hours), `missing_translations` (an Arabic name missing, not Arabic, or the
+  English one copied; a description missing in either language), `providers_without_hours`,
+  `photos`, `unplaced_branches`, `listing_visibility`.
+- Its proposal kinds are its own (`AgentSpec.proposal_kinds`): `qualify_provider`,
+  `adjust_working_hours`, `add_translation`, `add_photos`, `place_branch_on_map` and
+  `update_listing`. A price or a campaign is the business manager's to propose, not its own.
+
 ---
 
 ## 5. Guardrails
@@ -470,6 +526,7 @@ booking, in spoken Saudi Arabic (or English, if the caller uses it).
 | Tool allowlist                   | `AgentSpec.tools`                                                 | the tool is never registered                              |
 | Chart allowlist                  | `AgentSpec.charts`, checked in `render_chart`                     | the tool refuses                                          |
 | Numeric grounding                | output validator using `guardrails.find_ungrounded_numbers`       | one retry naming the numbers, then handoff                |
+| Name grounding (customer agents) | output validator using `guardrails.find_unknown_terms`            | one retry naming the words, then the reply stands         |
 | Artifact ids                     | `AiChatService`, after the run                                    | unknown chart or action ids are dropped and logged        |
 | Usage limits                     | `UsageLimits(request_limit=8, tool_calls_limit=12)`               | the turn ends in a handoff                                |
 | PII redaction, injection framing | pre-prompt (docs/10 §11)                                          | unchanged                                                 |
@@ -486,7 +543,9 @@ retryable:
 2. **The output validator scans the reply.** A number is grounded when it equals a grounded value
    at the reply's own precision, or is that value written as a percentage (0.1833 as "18.3%").
 3. **Integers from 0 to 10 not followed by `%` are exempt**, as in "the top 3 services". This is a
-   deliberate, documented hole.
+   deliberate, documented hole. **A clock time's hour is not** (`6:00`): it must be a grounded
+   value, or that value ±12 for a 12-hour clock ("10:00 pm" for 22:00). Live, qwen3-1.7b said a
+   branch closing at 22:00 closes at "6:00 مساءً", and the exemption let it through.
 4. **An ungrounded number triggers a retry.** PydanticAI's `ModelRetry` names the offending
    numbers and asks for figures from the tools. A second failure hands off with `degraded: true`.
 
@@ -497,10 +556,103 @@ Grounding is a floor, not a proof. A model can still attach a real number to the
 customer-service agents have `grounded_numbers` on, as the owner agents do: a price, duration,
 opening hour or percentage a customer agent made up is retried once, then handed off. Sara
 (`call_center_agent`) is the one agent without it, because a retry costs a caller seconds of
-silence and her replies are spoken with numbers as words. NOVA's own instructions count as
+silence and her replies are spoken with numbers as words. Nuvyra's own instructions count as
 grounded, and they are scanned only once they are whole, so the business facts and the open
 offers' local times (below) count too. A number only the customer wrote does not: "is it 50
 riyals?" answered "yes, 50" is the hallucination this check exists to stop.
+
+Every check judges the reply **as the customer will see it** (`runtime.as_shown`): after the
+service strips the question echoed as a first line, JSON lines, made-up tags and filler. Live,
+qwen3-1.7b answered an Arabic question with the question, then an English line. The echo made
+the reply Arabic enough to pass the language check, and the customer would have read only
+English.
+
+**Names are grounded too** (`grounded_terms`: the receptionist, marketplace and
+customer-service agents). The facts say they are every branch and service the business has
+(§5.3). The output validator `only_known_terms` (`guardrails.find_unknown_terms`) takes the
+words of the customer's message that no record, tool result (a refusal excepted) or Nuvyra
+instruction holds, and refuses a reply that repeats one in a clause that neither negates nor
+asks. Live, qwen3-1.7b answered "هل عندكم إزالة الشعر بالليزر؟" with "نعم، عندنا إزالة الشعر
+بالليزر" for a salon that only cuts hair, and "Can Ahmed do my haircut?" with "Ahmed can do your
+haircut." It is one nudge, never a refused turn: after the retry the reply stands, as a
+customer's own word can be harmless ("for my daughter"). Words compare folded (Arabic letter
+variants and the article, English plurals), and a Latin word inside a record's word counts
+("cut" in "haircut"). Its hole: a word Nuvyra's instructions name as an example of what the
+facts do not say (parking, products, a discount) counts as known.
+
+### 5.2.1 Concise Replies
+
+Every agent's instructions end with the same answer shape (`_ALWAYS` in `ai_agents/agents.py`):
+the answer in the first sentence, then at most three short sentences or five one-line list items,
+at most one question and last, no closing offer, no markdown. Each agent adds the shape of its
+own answer (the receptionist lists a service by name and price; the accountant starts with the
+amount and its period; the manager and the coach keep to two sentences, because their proposals
+are shown under the reply).
+
+What a small model writes anyway is removed after the turn, not retried, because a retry costs a
+whole new answer on a CPU and the validators share one: `guardrails.trim_filler` drops a filler
+opener ("Sure!", "بالتأكيد!") or closing offer ("Let me know if…", "هل هناك أي شيء آخر…؟") when an
+answer is left, and `**bold**` and heading marks, which the chat shows as plain text.
+`tidy_suggestions` keeps at most three short, distinct follow-up buttons. `make ai-eval` fails a
+case whose reply is over `AI_EVAL_MAX_WORDS` (60) and prints each reply's length.
+
+### 5.2.2 Answering in One Call: Preloaded Reads
+
+Every model call is tens of seconds on this CPU, and a question answered by "call the tool, read
+its result, then answer" costs two. So each agent names, in `AgentSpec.preload`, the read-only
+tools nearly every question to it needs, and the service runs them before the model
+(`AiChatService._preload`), through the same toolkit: the same per-row guards and timeouts, and
+their figures grounded as a tool call's are. Their results go into the instructions under
+"Already read for this question", and the model answers from them directly, calling a tool only
+for what they do not hold (another period, day, branch or booking).
+
+| Agent                    | Preloaded                                     |
+| ------------------------ | --------------------------------------------- |
+| `customer_service_agent` | `list_my_bookings`                            |
+| `accountant_agent`       | `get_financial_summary`, `get_subscription`   |
+| `analyst_agent`          | `get_overview` (the last 30 days)             |
+| `business_manager_agent` | `get_overview`                                |
+| `front_desk_agent`       | `get_day_schedule` (today), `get_queue_board` |
+| `catalog_coach_agent`    | `list_listing_gaps`                           |
+
+The receptionist needs none: the business facts (§5.3) are already in its instructions, and it
+is told to answer from them without a tool. Sara preloads nothing, as her turn has six seconds. A
+preload that fails is left out, and the metrics a preload read stay citable on every attempt of
+the turn (`TurnArtifacts.preloaded_metrics`), so a proposal may rest on them. A preload tool
+needs no arguments and writes nothing; `test_agents.py` holds every spec to that.
+
+A preload reads the period the question names, not its default (§5.2.3): "What was our revenue
+last month?" preloads `get_financial_summary` or `get_overview` for last month's dates, and
+"What's on tomorrow?" (or بكرة) preloads `get_day_schedule` for tomorrow. The note then opens
+with "The question asks about last month, 2026-10-01 to 2026-10-31". Live, qwen3-1.7b answered
+both questions from the default 30 days and today, never calling the tool: every figure was
+grounded, and both answers were wrong.
+
+### 5.2.3 Periods and Sources
+
+Two more ways a right number can be the wrong answer, and what closes them:
+
+- **The wrong days.** "Last month" is resolved by the server, not the model:
+  `ai_agents/periods.py` turns today, yesterday, this and last week (GCC, from Sunday), this and
+  last month, the last 30 and 90 days, this and last year, and tomorrow for a schedule, into
+  exact local dates in the business's own timezone (its first branch's). A staff agent is told to
+  pass exactly those dates and to name the period in its reply. The note is added after the
+  grounding scan, so its dates ground no figure by themselves. The server also reads which one
+  period the question names, in English or Arabic (`periods.asked_period`, and `asked_day` for
+  a schedule's today, tomorrow or yesterday), and preloads that (§5.2.2). A question naming
+  none, or two ("this month against last month"), keeps the default read and the model chooses.
+- **No way to check.** Every answer lists its `sources`: each read that returned data this turn
+  (`ToolSource`, recorded in `ToolkitBase._run`), preloaded or called, with the local dates it
+  covers, and `business_facts` when a customer agent answered from the records in its
+  instructions. Actions (`WRITE_TOOLS`, `propose_action`, `escalate_to_human`,
+  `request_cancellation`, `verify_caller`) are never sources, and the model cannot add one. The
+  chat shows them under the reply: "From: Financial summary (1 Nov 2026 – 28 Nov 2026)".
+
+`tests/ai_eval/test_owner_agents_eval.py` scores the real model on it: a salon seeded with
+known bookings, and the expected figures computed by the analytics service the tools call. A
+case passes only when the reply quotes that figure, and, for "last month", when `sources` show
+last month's dates were read. The accountant routes revenue by service, provider or branch to the
+analyst rather than estimating it.
 
 ### 5.3 What a Customer Agent Knows: Retrieval From the Records
 
@@ -511,14 +663,14 @@ is a tool call. What a business's records say about it is read once per turn by
 dozen rows: small enough to fit in the instructions, which a small model reads more reliably than
 it chooses a search tool.
 
-| Fact                                                | Read from                                                                           |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Name, description, average rating and review count  | `CatalogService.get_business` (`rating_sum` / `rating_count`)                       |
-| Branches: name, city in the app's language, map URL | `CatalogService.list_locations`                                                     |
-| Opening hours per branch                            | the union of its active providers' `BookingService.get_provider_schedule` windows   |
-| Services: description, duration, price, currency    | `CatalogService.list_services`                                                      |
+| Fact                                                  | Read from                                                                         |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Name, description, average rating and review count    | `CatalogService.get_business` (`rating_sum` / `rating_count`)                     |
+| Branches: name, city in the app's language, map URL   | `CatalogService.list_locations`                                                   |
+| Opening hours per branch                              | the union of its active providers' `BookingService.get_provider_schedule` windows |
+| Services: description, duration, price, currency      | `CatalogService.list_services`                                                    |
 | Who performs each service, and whether it is bookable | `CatalogService.list_assignments`, counting only providers with working hours     |
-| Free cancellation window, deposit percentage        | `BookingService.cancellation_policy`, `PaymentService.default_deposit_percent`      |
+| Free cancellation window, deposit percentage          | `BookingService.cancellation_policy`, `PaymentService.default_deposit_percent`    |
 
 The same snapshot is rendered twice: as text appended to the receptionist's and Sara's
 instructions (`business_facts`), and as the result of the marketplace's `get_business_details`,
@@ -535,10 +687,12 @@ A question nothing in the records answers (parking, products, a provider's exper
 discount) has no row to retrieve. The instructions tell the agent to say it does not have that
 information and offer `escalate_to_human`, never to guess, and grounding stops a guessed number.
 
-NOVA has no vector index. The questions customers ask are about structured rows (prices, hours,
-times), which the records answer exactly; similarity search would add a model server and an
-embedding table per tenant to retrieve what one query already returns. It becomes worth it with
-long free text to search, such as review comments or a policy handbook.
+Figures always come from the rows. Free text the rows cannot answer (an owner's FAQ, service and
+business descriptions, and, for staff agents only, review comments) is searched by vector
+similarity since ADR-0020: the `knowledge` module, pgvector in the same Postgres under the same
+RLS, and the `search_knowledge` tool. A customer agent asked about parking searches the FAQ; if
+nothing is close enough it says it does not know, as before. It is never used for a price, a time
+or a figure, and the reply is still grounded (§5.2).
 
 ---
 
@@ -582,7 +736,7 @@ never reaches a chart or a reply.
   given: day up to 45 days, week up to 180, month beyond.
 - **Size:** a fact query that would return more than 50,000 rows fails with 422
   `report_too_large`. It is never silently truncated.
-- **Currency:** NOVA is SAR-only. Rows in any other currency are excluded and counted in
+- **Currency:** Nuvyra is SAR-only. Rows in any other currency are excluded and counted in
   `excluded_rows`, the same treatment ADR-0009 gives a second currency at payout.
 - **Caching:** computation happens per request. Facts loaded once are memoised on the service for
   the rest of that request, so an agent's several tool calls hit the database once.
@@ -617,7 +771,7 @@ The accountant's **financial summary** adds the ledger, each amount assigned by 
 - **From bookings and payments:** `revenue`, `collected` and `refunded` as above.
 - **Commission, by accrual date:** accrued and reversed.
 - **Payouts, by payout date:** collected, processing fees, commission netted, and net.
-- **NOVA invoices, by period start:** subscription, commission, processing, VAT and total, plus
+- **Nuvyra invoices, by period start:** subscription, commission, processing, VAT and total, plus
   the count and total of outstanding invoices (status `issued` or `overdue`).
 
 A suppressed metric is returned with `value: null`, its `sample_size` and `suppressed: true`. A
@@ -643,7 +797,7 @@ dashboard can then say "not enough data yet" instead of showing 0%.
 | `bookings_forecast`    | Where are weekly bookings heading?                  | line + band                | history, linear trend, 95% band                                    | analyst, manager             | all                        |
 | `queue_wait_times`     | How long do walk-ins wait?                          | bar + line (second y axis) | walk-ins per day, average wait                                     | analyst, manager             | all                        |
 | `payouts_breakdown`    | What was paid out, and what was deducted?           | stacked bar                | net, commission netted, processing fee per payout date             | accountant                   | all                        |
-| `nova_charges`         | What did NOVA invoice each month?                   | stacked bar                | subscription, commission, processing, VAT per invoice              | accountant                   | all                        |
+| `nova_charges`         | What did Nuvyra invoice each month?                 | stacked bar                | subscription, commission, processing, VAT per invoice              | accountant                   | all                        |
 | `commission_by_class`  | Why is commission what it is?                       | bar                        | commission by class, reversals as negatives                        | accountant                   | all                        |
 
 ### 7.1 Chart Contract
@@ -706,9 +860,17 @@ dashboard can then say "not enough data yet" instead of showing 0%.
 | `change_queue_hours`          | Open or close the walk-in queue at different times | location | `PATCH /tenants/{tenant_id}/queues/{queue_id}/open`                                 |
 | `update_listing`              | Show or hide the marketplace listing               | business | `PATCH /tenants/{tenant_id}/catalog/businesses/{business_id}/listing`               |
 | `review_service_price`        | Reconsider a service's price or duration           | service  | the catalog dashboard; no update endpoint exists yet                                |
-| `promote_service`             | Feature an under-booked service                    | service  | outside NOVA today                                                                  |
+| `promote_service`             | Feature an under-booked service                    | service  | outside Nuvyra today                                                                |
 | `rebalance_provider_workload` | Shift future bookings between providers            | provider | `POST /tenants/{tenant_id}/bookings/{booking_id}/reschedule`, one booking at a time |
 | `start_retention_campaign`    | Win back lapsed customers                          | business | nothing yet: `retention_agent` is unavailable                                       |
+| `qualify_provider`            | Assign a provider to a service nobody performs     | service  | `POST /tenants/{tenant_id}/catalog/providers/{provider_id}/services`                |
+| `add_translation`             | Fill in a service's missing English or Arabic text | service  | `PATCH /tenants/{tenant_id}/catalog/services/{service_id}`                          |
+| `add_photos`                  | Add photos, or a cover, to the storefront          | business | `POST /tenants/{tenant_id}/catalog/businesses/{business_id}/photos`                 |
+| `place_branch_on_map`         | Pin a branch on the map                            | location | `PATCH /tenants/{tenant_id}/catalog/locations/{location_id}/position`               |
+
+Each proposing agent may record only its own kinds (`AgentSpec.proposal_kinds`): the business
+manager the first eight, the catalog coach the last four plus `adjust_working_hours` and
+`update_listing`. Another kind is refused (`check_proposal(allowed_kinds=…)`).
 
 ```python
 class ProposedActionOut(ApiSchema):
@@ -780,13 +942,13 @@ every plan; the AI agents that interpret them are on Studio and Chain (docs/11 �
 
 ## 11. Fallback Behaviour
 
-| Condition                    | Behaviour                                                                                                                    |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Condition                    | Behaviour                                                                                                                                                                                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Inference engine offline     | Chat returns the static handoff reply (docs/10 §12) and opens a follow-up for a signed-in customer at a business; with no follow-up, it says the assistant is unavailable instead. `/analytics/*` keeps working, so the dashboard still shows every chart. |
-| A tool raises a domain error | The model receives the error message as the tool result and relays it.                                                       |
-| A reply is ungrounded twice  | Handoff, with `degraded: true`.                                                                                              |
-| A usage limit is hit         | Handoff.                                                                                                                     |
-| Not enough data              | The metric is suppressed or the forecast refused, and the agent says so.                                                     |
+| A tool raises a domain error | The model receives the error message as the tool result and relays it.                                                                                                                                                                                     |
+| A reply is ungrounded twice  | Handoff, with `degraded: true`.                                                                                                                                                                                                                            |
+| A usage limit is hit         | Handoff.                                                                                                                                                                                                                                                   |
+| Not enough data              | The metric is suppressed or the forecast refused, and the agent says so.                                                                                                                                                                                   |
 
 ---
 
@@ -834,7 +996,7 @@ every plan; the AI agents that interpret them are on Studio and Chain (docs/11 �
 
 Out of scope:
 
-- analytics across tenants for NOVA's operators, which needs a platform principal and its own ADR
+- analytics across tenants for Nuvyra's operators, which needs a platform principal and its own ADR
 - `retention_agent`
 - notification delivery metrics
 - persisted chat sessions, so "one hold per session" (docs/10 §5) stays unenforceable

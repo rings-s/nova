@@ -9,7 +9,7 @@ the only thing standing between two salons' data. Read the "Known gap" below as 
 
 ## Context
 
-NOVA is multi-tenant: each business (tenant) can have multiple branches, and later,
+Nuvyra is multi-tenant: each business (tenant) can have multiple branches, and later,
 bookings/queues/payments per branch. A cross-tenant data leak (tenant A reading/writing tenant
 B's data) would be a severe defect.
 
