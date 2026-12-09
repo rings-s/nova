@@ -18,8 +18,10 @@ State machine (docs/06 section 4):
 
 import hashlib
 import hmac
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from itertools import pairwise
 from uuid import UUID
@@ -43,13 +45,13 @@ class BookingStatus(StrEnum):
 class BookingSource(StrEnum):
     """Which channel brought this booking (docs/11 section 4).
 
-    This is not a UI label. It is the fact that decides whether NOVA may charge
+    This is not a UI label. It is the fact that decides whether Nuvyra may charge
     commission on the booking, so it is captured once at creation and is
     immutable thereafter — no transition, reschedule, or staff edit changes it.
 
     The values it replaced (`pwa`, `staff`, `whatsapp`, `ai_agent`) described
     the *interface* a booking arrived through, which cannot answer the only
-    question billing asks: did NOVA introduce this customer, or did the salon
+    question billing asks: did Nuvyra introduce this customer, or did the salon
     already have them? `pwa` in particular covered both the marketplace listing
     and the salon's own booking page — the two sides of that question — so it
     could never be split apart after the fact. See ADR-0008.
@@ -61,7 +63,7 @@ class BookingSource(StrEnum):
     `NEVER_BILLABLE_SOURCES` below.
     """
 
-    MARKETPLACE = "marketplace"  # NOVA discovery, search, or listing
+    MARKETPLACE = "marketplace"  # Nuvyra discovery, search, or listing
     DIRECT_LINK = "direct_link"  # the business's own booking page
     WHATSAPP = "whatsapp"  # the business's WhatsApp number
     WALK_IN = "walk_in"  # queue ticket at the counter
@@ -102,6 +104,27 @@ BLOCKING_STATUSES: frozenset[BookingStatus] = frozenset(
 
 #: The single source of truth for legal transitions. Adding a status means
 #: adding it here — the entity has no other way to move.
+#: A discount is agreed before the visit is completed: completion is when
+#: commission is priced, and a discount after it would not reach that price.
+_DISCOUNTABLE = frozenset(
+    {BookingStatus.CONFIRMED, BookingStatus.CHECKED_IN, BookingStatus.IN_SERVICE}
+)
+
+
+class BookingNotDiscountableError(ConflictError):
+    code = "booking_not_discountable"
+
+    def __init__(self, status: object) -> None:
+        super().__init__(f"A {status} booking cannot be discounted.")
+
+
+class DiscountExceedsPriceError(ValidationDomainError):
+    code = "discount_exceeds_price"
+
+    def __init__(self) -> None:
+        super().__init__("A discount is between zero and the service price, in halalas.")
+
+
 _ALLOWED_TRANSITIONS: dict[BookingStatus, frozenset[BookingStatus]] = {
     BookingStatus.DRAFT: frozenset(
         {BookingStatus.PENDING_PAYMENT, BookingStatus.CONFIRMED, BookingStatus.CANCELLED}
@@ -181,6 +204,13 @@ class Booking:
     source: BookingSource = BookingSource.DIRECT_LINK
     cancellation_reason: str | None = None
     notes: str | None = None
+    #: Taken off `price` at the counter (docs/16). Commission is charged on the
+    #: price net of it (docs/11 section 3 rule 7).
+    discount: Decimal = Decimal("0.00")
+    #: The visit this booking is one leg of (ADR-0023), and its place in it
+    #: from 0. Both None for a booking of a single service.
+    visit_id: UUID | None = None
+    visit_position: int | None = None
     #: Domain events raised by transitions, drained by the service after save.
     #: The entity records what happened; it does not publish (no I/O in domain).
     pending_events: list[object] = field(default_factory=list, repr=False)
@@ -209,6 +239,21 @@ class Booking:
 
     def mark_no_show(self) -> None:
         self._transition_to(BookingStatus.NO_SHOW)
+
+    def apply_discount(self, amount: Decimal) -> None:
+        """Sets the discount, while the visit is still to be paid for."""
+        if self.status not in _DISCOUNTABLE:
+            raise BookingNotDiscountableError(self.status)
+        if amount < 0 or amount > self.price.amount:
+            raise DiscountExceedsPriceError()
+        if amount.quantize(Decimal("0.01")) != amount:
+            raise DiscountExceedsPriceError()
+        self.discount = amount
+
+    @property
+    def net_price(self) -> Money:
+        """What the customer pays for the service, VAT included."""
+        return Money(amount=self.price.amount - self.discount, currency=self.price.currency)
 
     def cancel(
         self,
@@ -481,6 +526,50 @@ def generate_availability(
     return slots
 
 
+def free_spans(
+    *,
+    weekly: list[WorkingWindow],
+    exceptions: dict[date, ScheduleException],
+    taken: list[TimeRange],
+    timezone: str,
+    date_from: datetime,
+    date_to: datetime,
+    min_minutes: int = 15,
+) -> list[TimeRange]:
+    """A provider's unbooked working time in a window: the front desk's gaps.
+
+    The same inputs as `generate_availability` (weekly hours, the day's
+    exception, bookings and live holds), but answered per stretch rather than
+    per service: "Huda is free 14:00-16:30" rather than every start time of
+    every service she performs. Stretches shorter than `min_minutes` are left
+    out, as nothing fits in them.
+    """
+    if date_to <= date_from:
+        raise ScheduleError("date_to must be after date_from.")
+    tz = ZoneInfo(timezone)
+    weekly = validate_windows(weekly)
+    shortest = timedelta(minutes=min_minutes)
+    busy = sorted(taken, key=lambda t: t.starts_at)
+
+    spans: list[TimeRange] = []
+    day = date_from.astimezone(tz).date()
+    last_day = date_to.astimezone(tz).date()
+    while day <= last_day:
+        for window in windows_for_date(day, weekly=weekly, exceptions=exceptions):
+            cursor = max(_local_datetime(day, window.start_minute, tz), date_from)
+            window_end = min(_local_datetime(day, window.end_minute, tz), date_to)
+            for blocked in busy:
+                if blocked.ends_at <= cursor or blocked.starts_at >= window_end:
+                    continue
+                if blocked.starts_at - cursor >= shortest:
+                    spans.append(TimeRange(starts_at=cursor, ends_at=blocked.starts_at))
+                cursor = max(cursor, blocked.ends_at)
+            if window_end - cursor >= shortest:
+                spans.append(TimeRange(starts_at=cursor, ends_at=window_end))
+        day += timedelta(days=1)
+    return spans
+
+
 # --- Signed slot identifiers ---------------------------------------------
 #
 # docs/07 section 5: "`slot_id` should be a signed or deterministic identifier"
@@ -555,6 +644,98 @@ def verify_slot_id(
 # ==========================================================================
 
 
+# ==========================================================================
+# Visits (ADR-0023): several services booked back to back as one visit. Each
+# leg is an ordinary booking; these functions only decide which free slots
+# chain together. Pure, like the availability above.
+# ==========================================================================
+
+#: A visit has at least two services and at most this many.
+MAX_VISIT_LEGS = 4
+
+
+class InvalidVisitError(ValidationDomainError):
+    code = "invalid_visit"
+
+
+@dataclass(frozen=True)
+class VisitSlot:
+    """One way to book a visit: a free slot per service, each starting when the
+    previous one ends."""
+
+    legs: tuple[AvailabilitySlot, ...]
+
+    @property
+    def starts_at(self) -> datetime:
+        return self.legs[0].starts_at
+
+    @property
+    def ends_at(self) -> datetime:
+        return self.legs[-1].ends_at
+
+
+def assert_visit_size(count: int) -> None:
+    if count < 2:
+        raise InvalidVisitError("A visit has at least two services.")
+    if count > MAX_VISIT_LEGS:
+        raise InvalidVisitError(f"A visit has at most {MAX_VISIT_LEGS} services.")
+
+
+def assert_back_to_back(slots: Sequence[TimeRange]) -> None:
+    """Each leg starts exactly when the one before it ends."""
+    for before, after in pairwise(slots):
+        if after.starts_at != before.ends_at:
+            raise InvalidVisitError("A visit's services must follow one another without a gap.")
+
+
+def chain_visit_slots(
+    legs: Sequence[Sequence[AvailabilitySlot]],
+    *,
+    pinned: Sequence[UUID | None] | None = None,
+) -> list[VisitSlot]:
+    """Every start time at which the legs can run back to back, one way each.
+
+    `legs[i]` is the free slots for the i-th service, any provider. A start
+    time works when the first leg is free then and each next leg is free with
+    some qualified provider the moment the previous one ends. Of the providers
+    free for a leg, the one who did the previous leg is preferred (the customer
+    stays in one chair), then the lowest id, so the answer is deterministic.
+    `pinned[i]`, when set, is the only provider allowed for leg i.
+    """
+    assert_visit_size(len(legs))
+    pins = list(pinned or [None] * len(legs))
+    if len(pins) != len(legs):
+        raise InvalidVisitError("One pinned provider, or none, per service.")
+
+    # leg index -> start -> provider -> slot
+    free: list[dict[datetime, dict[UUID, AvailabilitySlot]]] = []
+    for index, slots in enumerate(legs):
+        by_start: dict[datetime, dict[UUID, AvailabilitySlot]] = {}
+        for slot in slots:
+            if pins[index] is not None and slot.provider_id != pins[index]:
+                continue
+            by_start.setdefault(slot.starts_at, {})[slot.provider_id] = slot
+        free.append(by_start)
+
+    chains: list[VisitSlot] = []
+    for start in sorted(free[0]):
+        for first in sorted(free[0][start].values(), key=lambda slot: str(slot.provider_id)):
+            chain = [first]
+            for index in range(1, len(legs)):
+                candidates = free[index].get(chain[-1].ends_at, {})
+                if not candidates:
+                    break
+                previous = chain[-1].provider_id
+                chain.append(
+                    candidates.get(previous)
+                    or candidates[min(candidates, key=lambda provider: str(provider))]
+                )
+            if len(chain) == len(legs):
+                chains.append(VisitSlot(legs=tuple(chain)))
+                break
+    return chains
+
+
 @dataclass(frozen=True)
 class BookingFact:
     id: UUID
@@ -567,6 +748,7 @@ class BookingFact:
     created_at: datetime
     status: BookingStatus
     source: BookingSource
+    #: What the customer pays, after any discount at the counter, VAT included.
     #: Integer fils, so a sum is exact.
     price_minor: int
     currency: str

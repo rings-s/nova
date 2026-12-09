@@ -4,7 +4,7 @@ That these run without any infrastructure is the point of keeping domain.py
 free of framework imports.
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -19,8 +19,11 @@ from app.modules.booking.domain import (
     CancellationPolicy,
     CancellationTooLate,
     InvalidBookingTransition,
+    ScheduleException,
+    WorkingWindow,
     assert_slot_is_bookable,
     build_slot,
+    free_spans,
 )
 
 NOW = datetime(2026, 8, 15, 10, 0, tzinfo=UTC)
@@ -187,3 +190,57 @@ class TestTimeRange:
             Money(amount=Decimal("10.00"), currency="SAR") + Money(
                 amount=Decimal("10.00"), currency="AED"
             )
+
+
+class TestFreeSpans:
+    """The front desk's gaps: working time with nothing booked or held in it."""
+
+    # Monday 2026-08-17 in Riyadh (UTC+3): 09:00-17:00 local is 06:00-14:00 UTC.
+    DAY_FROM = datetime(2026, 8, 16, 21, 0, tzinfo=UTC)
+    DAY_TO = datetime(2026, 8, 17, 21, 0, tzinfo=UTC)
+
+    def spans(self, taken, *, exceptions=None, min_minutes=15):
+        return free_spans(
+            weekly=[WorkingWindow(weekday=0, start_minute=9 * 60, end_minute=17 * 60)],
+            exceptions=exceptions or {},
+            taken=taken,
+            timezone="Asia/Riyadh",
+            date_from=self.DAY_FROM,
+            date_to=self.DAY_TO,
+            min_minutes=min_minutes,
+        )
+
+    @staticmethod
+    def utc(hour: int, minute: int = 0) -> datetime:
+        return datetime(2026, 8, 17, hour, minute, tzinfo=UTC)
+
+    def test_a_booking_splits_the_day_into_the_gaps_around_it(self):
+        booked = TimeRange(starts_at=self.utc(8), ends_at=self.utc(9, 30))
+        assert self.spans([booked]) == [
+            TimeRange(starts_at=self.utc(6), ends_at=self.utc(8)),
+            TimeRange(starts_at=self.utc(9, 30), ends_at=self.utc(14)),
+        ]
+
+    def test_overlapping_and_back_to_back_bookings_leave_no_sliver(self):
+        taken = [
+            TimeRange(starts_at=self.utc(6), ends_at=self.utc(7)),
+            TimeRange(starts_at=self.utc(6, 30), ends_at=self.utc(8)),
+            TimeRange(starts_at=self.utc(8), ends_at=self.utc(13, 50)),
+        ]
+        # 13:50-14:00 is ten minutes: too short to offer anything.
+        assert self.spans(taken) == []
+
+    def test_a_day_off_has_no_gaps(self):
+        day_off = {date(2026, 8, 17): ScheduleException(on_date=date(2026, 8, 17))}
+        assert self.spans([], exceptions=day_off) == []
+
+    def test_the_window_clips_the_day(self):
+        later = free_spans(
+            weekly=[WorkingWindow(weekday=0, start_minute=9 * 60, end_minute=17 * 60)],
+            exceptions={},
+            taken=[],
+            timezone="Asia/Riyadh",
+            date_from=self.utc(12),
+            date_to=self.DAY_TO,
+        )
+        assert later == [TimeRange(starts_at=self.utc(12), ends_at=self.utc(14))]

@@ -33,12 +33,12 @@ class CreateBookingRequest(ApiSchema):
     slot_id: str | None = Field(default=None, max_length=64)
 
     #: Returned by `POST /discovery/businesses/{slug}/referrals` when the
-    #: customer opened this salon's listing on the NOVA marketplace. Presenting
+    #: customer opened this salon's listing on the Nuvyra marketplace. Presenting
     #: it is what makes the booking `marketplace` rather than `direct_link`.
     #:
     #: Note this is not the client *declaring* a source — `resolve_booking_source`
     #: still refuses that (ADR-0008). It is the client presenting a credential
-    #: NOVA issued, which the server looks up, checks against this business, and
+    #: Nuvyra issued, which the server looks up, checks against this business, and
     #: checks against the 30-day window before it changes anything.
     referral_token: str | None = Field(default=None, max_length=128)
 
@@ -52,6 +52,29 @@ class CreateBookingRequest(ApiSchema):
     #
     # No `ends_at`: the slot end is derived from the service's own duration so
     # a client cannot request a 5-minute slot for a 90-minute treatment.
+
+
+class VisitLegIn(ApiSchema):
+    """One leg as chosen from the visit availability: its service, provider,
+    start and signed `slot_id`."""
+
+    service_id: UUID
+    provider_id: UUID
+    starts_at: datetime
+    slot_id: str | None = Field(default=None, max_length=64)
+
+
+class CreateVisitRequest(ApiSchema):
+    """Several services back to back, booked together (ADR-0023). The legs, in
+    order, must follow one another without a gap."""
+
+    location_id: UUID
+    legs: list[VisitLegIn] = Field(min_length=2, max_length=4)
+    source: BookingSource | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+    referral_token: str | None = Field(default=None, max_length=128)
+    #: Staff only, as on a single booking.
+    on_behalf_of_customer_id: UUID | None = None
 
 
 class CancelBookingRequest(ApiSchema):
@@ -80,6 +103,12 @@ class BookingOut(ApiSchema):
     source: BookingSource
     cancellation_reason: str | None
     notes: str | None = None
+    #: Taken off `price` at checkout, VAT included.
+    discount_amount: Decimal = Decimal("0.00")
+    #: Set when the booking is one leg of a multi-service visit (ADR-0023):
+    #: the legs share the id, `visit_position` orders them from 0.
+    visit_id: UUID | None = None
+    visit_position: int | None = None
 
 
 class AvailabilityFilter(ApiSchema):
@@ -176,3 +205,13 @@ class ScheduleExceptionOut(ApiSchema):
     start_minute: int | None
     end_minute: int | None
     reason: str | None
+
+
+class VisitOut(ApiSchema):
+    visit_id: UUID
+    starts_at: datetime
+    ends_at: datetime
+    #: The sum of the legs' prices.
+    price: Decimal
+    currency: str
+    bookings: list[BookingOut]

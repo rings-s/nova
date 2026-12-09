@@ -8,6 +8,7 @@ API surface rather than caught later in the domain.
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -31,6 +32,7 @@ from app.modules.booking.schemas import (
     BookingOut,
     CancelBookingRequest,
     CreateBookingRequest,
+    CreateVisitRequest,
     HoldSlotRequest,
     HoldSlotResult,
     RescheduleBookingRequest,
@@ -38,9 +40,10 @@ from app.modules.booking.schemas import (
     ScheduleExceptionRequest,
     ScheduleOut,
     SetScheduleRequest,
+    VisitOut,
     WorkingWindowIn,
 )
-from app.modules.booking.service import BookingService
+from app.modules.booking.service import BookingService, VisitLegChoice
 
 router = APIRouter(prefix="/tenants/{tenant_id}/bookings", tags=["booking"])
 
@@ -63,6 +66,20 @@ def _as_out(b: Booking) -> dict:
         "source": b.source,
         "cancellation_reason": b.cancellation_reason,
         "notes": b.notes,
+        "discount_amount": b.discount,
+        "visit_id": b.visit_id,
+        "visit_position": b.visit_position,
+    }
+
+
+def _visit_out(legs: list[Booking]) -> dict:
+    return {
+        "visit_id": legs[0].visit_id,
+        "starts_at": legs[0].slot.starts_at,
+        "ends_at": legs[-1].slot.ends_at,
+        "price": sum((leg.price.amount for leg in legs), Decimal("0")),
+        "currency": legs[0].price.currency,
+        "bookings": [_as_out(leg) for leg in legs],
     }
 
 
@@ -264,7 +281,7 @@ async def create_booking(
 
     `referral_token` stays in `fields` and is handed to the service rather than
     resolved here, unlike `source` and the customer. It is not a claim the
-    request is making about itself — it is a credential NOVA issued, and
+    request is making about itself — it is a credential Nuvyra issued, and
     verifying it needs the business id, which only the service knows once it
     has read the location.
     """
@@ -290,6 +307,101 @@ async def create_booking(
     await guard.complete(status_code=status.HTTP_201_CREATED, body=out)
     await session.commit()
     return out
+
+
+@router.post(
+    "/visits",
+    response_model=VisitOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(write_rate_limit)],
+)
+async def create_visit(
+    tenant_id: UUID,
+    payload: CreateVisitRequest,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[BookingService, Depends(get_booking_service)],
+    principal: Annotated[Principal, Depends(get_principal)],
+    guard: Annotated[IdempotencyGuard, Depends(idempotency_guard("POST /bookings/visits"))],
+) -> Any:
+    """Books several services back to back as one visit (ADR-0023).
+
+    Each leg is an ordinary booking, checked like `POST /bookings` (catalog
+    price and duration, signed `slot_id`, no overlap), and all of them share a
+    `visit_id`. Either every leg is booked or none is. One payment pays for the
+    whole visit, from any leg's id. Send an `Idempotency-Key`, as for a booking.
+    """
+    fields = payload.model_dump()
+    on_behalf_of = fields.pop("on_behalf_of_customer_id")
+    customer_reference_id = resolve_booking_customer(on_behalf_of, principal)
+    source = resolve_booking_source(
+        fields.pop("source"), principal, on_behalf_of=on_behalf_of is not None
+    )
+
+    replay = await guard.begin({**fields, "source": source})
+    if replay is not None:
+        return replay
+
+    legs = await service.create_visit(
+        location_id=payload.location_id,
+        legs=[
+            VisitLegChoice(
+                service_id=leg.service_id,
+                provider_id=leg.provider_id,
+                starts_at=leg.starts_at,
+                slot_id=leg.slot_id,
+            )
+            for leg in payload.legs
+        ],
+        customer_reference_id=customer_reference_id,
+        self_service=on_behalf_of is None,
+        source=source,
+        referral_token=payload.referral_token,
+        notes=payload.notes,
+    )
+    out = _visit_out(legs)
+    await guard.complete(status_code=status.HTTP_201_CREATED, body=out)
+    await session.commit()
+    return out
+
+
+@router.get("/visits/{visit_id}", response_model=VisitOut)
+async def get_visit(
+    tenant_id: UUID,
+    visit_id: UUID,
+    service: Annotated[BookingService, Depends(get_booking_service)],
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> dict:
+    """A visit's legs, in order, if the caller may see its bookings."""
+    legs = await service.list_visit(visit_id)
+    await service.assert_visible_to(legs[0].id, principal)
+    return _visit_out(legs)
+
+
+@router.post(
+    "/visits/{visit_id}/cancel",
+    response_model=VisitOut,
+    dependencies=[Depends(write_rate_limit)],
+)
+async def cancel_visit(
+    tenant_id: UUID,
+    visit_id: UUID,
+    payload: CancelBookingRequest,
+    *,
+    by_staff: Annotated[bool, Query()] = False,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[BookingService, Depends(get_booking_service)],
+    principal: Annotated[Principal, Depends(get_principal)],
+) -> dict:
+    """Cancels every leg of a visit still on the calendar: a customer their
+    own, staff any. The free-cancellation window is the first leg's; staff
+    waive it with `?by_staff=true`, as for one booking."""
+    legs = await service.list_visit(visit_id)
+    await service.assert_visible_to(legs[0].id, principal)
+    cancelled = await service.cancel_visit(
+        visit_id, reason=payload.reason, by_staff=by_staff and principal.is_staff
+    )
+    await session.commit()
+    return _visit_out(cancelled)
 
 
 @router.get("/{booking_id}", response_model=BookingOut)

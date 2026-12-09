@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import and_, case, delete, func, select, text
+from sqlalchemy import and_, case, delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.values import Money, TimeRange, to_minor_units
@@ -57,6 +57,9 @@ def _to_domain(record: BookingRecord) -> Booking:
         source=record.source,
         cancellation_reason=record.cancellation_reason,
         notes=record.notes,
+        discount=record.discount_amount,
+        visit_id=record.visit_id,
+        visit_position=record.visit_position,
     )
 
 
@@ -70,6 +73,7 @@ def _apply_to_record(booking: Booking, record: BookingRecord) -> BookingRecord:
     """
     record.status = booking.status
     record.cancellation_reason = booking.cancellation_reason
+    record.discount_amount = booking.discount
     return record
 
 
@@ -116,6 +120,8 @@ class BookingRepository(TenantScopedRepository[BookingRecord]):
             status=booking.status,
             source=booking.source,
             notes=booking.notes,
+            visit_id=booking.visit_id,
+            visit_position=booking.visit_position,
         )
         self.add(record)
         await self.session.flush()
@@ -218,6 +224,14 @@ class BookingRepository(TenantScopedRepository[BookingRecord]):
         result = await self.session.execute(stmt)
         return [_to_domain(r) for r in result.scalars().all()]
 
+    async def list_visit(self, visit_id: UUID) -> list[Booking]:
+        """A visit's legs, in order (ADR-0023)."""
+        stmt = self._scope(
+            select(BookingRecord).where(BookingRecord.visit_id == visit_id)
+        ).order_by(BookingRecord.visit_position)
+        result = await self.session.execute(stmt)
+        return [_to_domain(r) for r in result.scalars().all()]
+
     async def list_due_for_no_show(self, *, before: datetime) -> list[Booking]:
         """Confirmed bookings whose start time has passed without check-in."""
         stmt = self._scope(
@@ -294,6 +308,7 @@ class BookingRepository(TenantScopedRepository[BookingRecord]):
                     BookingRecord.status,
                     BookingRecord.source,
                     BookingRecord.price,
+                    BookingRecord.discount_amount,
                     BookingRecord.currency,
                 ).where(
                     BookingRecord.business_id == business_id,
@@ -317,7 +332,7 @@ class BookingRepository(TenantScopedRepository[BookingRecord]):
                 created_at=row.created_at,
                 status=row.status,
                 source=row.source,
-                price_minor=to_minor_units(row.price),
+                price_minor=to_minor_units(row.price - row.discount_amount),
                 currency=row.currency,
             )
             for row in result
@@ -614,13 +629,16 @@ class UnscopedBookingReader:
     async def list_confirmed_starting_between(
         self, start: datetime, end: datetime, *, limit: int
     ) -> list[tuple[UUID, UUID]]:
-        """(tenant_id, booking_id) of confirmed bookings starting in [start, end)."""
+        """(tenant_id, booking_id) of confirmed bookings starting in [start, end).
+
+        A multi-service visit is one reminder, for its first leg (ADR-0023)."""
         stmt = (
             select(BookingRecord.tenant_id, BookingRecord.id)
             .where(
                 BookingRecord.status == BookingStatus.CONFIRMED,
                 BookingRecord.starts_at >= start,
                 BookingRecord.starts_at < end,
+                or_(BookingRecord.visit_position.is_(None), BookingRecord.visit_position == 0),
             )
             .order_by(BookingRecord.starts_at)
             .limit(limit)

@@ -110,7 +110,7 @@ def resolve_booking_customer(
 #:
 #: It stays absent now that the discovery surface exists (ADR-0010). The
 #: marketplace does not *declare* the source either — it presents a referral
-#: token NOVA issued, and `BookingService.create` derives `MARKETPLACE` only
+#: token Nuvyra issued, and `BookingService.create` derives `MARKETPLACE` only
 #: after looking that token up, checking it was issued for this business, and
 #: checking it is inside the 30-day window (docs/11 section 3 rule 4). The
 #: claim is server-side and falsifiable, which is exactly what ADR-0008
@@ -142,7 +142,7 @@ def resolve_booking_source(
     - A customer may declare how they reached the salon, but not `MARKETPLACE`
       and not `RECEPTION`.
     - Anything unstated is `DIRECT_LINK`, the zero-commission default. Guessing
-      wrong in this direction under-bills NOVA; guessing wrong the other way
+      wrong in this direction under-bills Nuvyra; guessing wrong the other way
       charges a salon for a customer it already had, which docs/11 calls a P1.
     """
     if on_behalf_of and principal.is_staff:

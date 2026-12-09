@@ -26,6 +26,10 @@ class BookingConfirmed(DomainEvent):
     booking_id: UUID
     customer_id: UUID
     starts_at: datetime
+    #: Set for a leg of a multi-service visit (ADR-0023): the customer gets one
+    #: confirmation per visit, sent for the first leg.
+    visit_id: UUID | None = None
+    visit_position: int | None = None
 
 
 @dataclass(frozen=True)
